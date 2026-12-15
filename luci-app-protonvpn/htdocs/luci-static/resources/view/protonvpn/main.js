@@ -89,14 +89,6 @@ function badge(text, title) {
 	return E('span', { 'class': 'label', 'title': title || '', 'style': 'margin-left:.3em' }, text);
 }
 
-/* Sort choice, remembered per browser (storage can be unavailable). */
-function savedSort() {
-	try { return window.localStorage.getItem('protonvpn.sort') || 'city'; } catch (e) { return 'city'; }
-}
-function saveSort(v) {
-	try { window.localStorage.setItem('protonvpn.sort', v); } catch (e) {}
-}
-
 /* Natural order for "City" then "AU#9" before "AU#10". */
 function natural(a, b) {
 	return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
@@ -118,8 +110,6 @@ return view.extend({
 		this.optionsNode = E('div');
 		this.serversNode = E('div');
 		this.filter = '';
-		this.city = '';
-		this.sort = savedSort();
 		this.open = {};
 		this.apply(data);
 		return E([], [
@@ -371,22 +361,46 @@ return view.extend({
 			.then(L.bind(this.refresh, this)).catch(notifyError);
 	},
 
+	/* LuCI multi-select; onChange runs once, when the list closes, and only
+	 * if the selection changed. */
+	picker: function(selected, choices, order, placeholder, onChange) {
+		const widget = new ui.Dropdown(selected.slice(), choices, { multiple: true, sort: order, display_items: 6,
+			select_placeholder: placeholder });
+		const node = widget.render();
+		const key = function(v) { return v.slice().sort().join('\n'); };
+		node.addEventListener('cbi-dropdown-close', function() {
+			const now = widget.getValue() || [];
+			if (key(now) !== key(selected))
+				onChange(now);
+		});
+		return node;
+	},
+
 	countryPicker: function() {
-		const self = this, counts = this.listing.countries || {};
+		const counts = this.listing.countries || {};
 		const codes = Object.keys(counts).sort(function(a, b) { return natural(countryName(a), countryName(b)); });
 		const choices = {};
 		codes.forEach(function(cc) { choices[cc] = '%s (%d)'.format(countryName(cc), counts[cc]); });
-		const selected = (this.listing.selected || []).slice();
-		const widget = new ui.Dropdown(selected, choices, { multiple: true, sort: codes, display_items: 6,
-			select_placeholder: _('All countries') });
-		const node = widget.render();
-		/* apply once, when the list closes, not on every tick */
-		node.addEventListener('cbi-dropdown-close', function() {
-			const now = (widget.getValue() || []).slice().sort();
-			if (now.join(' ') !== selected.slice().sort().join(' '))
-				self.setCountries(now);
+		return this.picker(this.listing.selected || [], choices, codes, _('All countries'), L.bind(this.setCountries, this));
+	},
+
+	/* Saved like the countries, but applied here: the page already has every
+	 * server of the selected countries. */
+	selectedCities: function() {
+		const c = uci.get('protonvpn', 'main', 'city');
+		return Array.isArray(c) ? c : (c ? [ c ] : []);
+	},
+
+	cityPicker: function(cities, multi) {
+		const self = this;
+		const names = Object.keys(cities).sort(natural);
+		const choices = {};
+		names.forEach(function(c) { choices[c] = multi ? '%s (%s)'.format(c, countryName(cities[c])) : c; });
+		const selected = this.selectedCities().filter(function(c) { return c in cities; });
+		return this.picker(selected, choices, names, _('All cities'), function(values) {
+			uci.set('protonvpn', 'main', 'city', values.length ? values : null);
+			return commit().then(function() { dom.content(self.serversNode, self.renderServers()); }).catch(notifyError);
 		});
-		return node;
 	},
 
 	wgsQueue: function(args, msg) {
@@ -410,28 +424,26 @@ return view.extend({
 		const ready = this.status.certificate && this.status.certificate.present;
 		const current = wgs.enabled && String(wgs.profile || '').indexOf(PREFIX) === 0 ? wgs.profile.substr(PREFIX.length) : null;
 		const q = this.filter.toLowerCase();
-		const byCountry = {}, cities = {};
+		const byCountry = {}, cities = {}, chosen = {};
+		this.listing.machines.forEach(function(m) { cities[m.city] = m.exit_country; });
+		/* saved cities outside the selected countries don't filter */
+		this.selectedCities().forEach(function(c) { if (c in cities) chosen[c] = true; });
+		const anyCity = !Object.keys(chosen).length;
 		this.listing.machines.forEach(function(m) {
-			cities[m.city] = m.exit_country;
-			if (self.city && m.city !== self.city) return;
+			/* starred servers stay visible, as with countries */
+			if (!anyCity && !chosen[m.city] && fav.indexOf(m.id) < 0) return;
 			const hay = [ m.id, m.city, m.state, countryName(m.exit_country), m.exit_country ].concat(m.names).join(' ').toLowerCase();
 			if (q && hay.indexOf(q) < 0) return;
 			(byCountry[m.exit_country] = byCountry[m.exit_country] || []).push(m);
 		});
-		const narrowed = !!(q || this.city);
+		const narrowed = !!(q || !anyCity);
 
-		/* Latency: wgswitch's last handshake test. Untested servers follow
-		 * the tested ones, then lower Score, then lower load. */
-		const ms = function(m) {
-			const r = self.results[PREFIX + m.id];
-			return r && r.status === 'ok' ? r.ms : Infinity;
+		/* City, then Proton's Score (lower is better, as its own app ranks
+		 * servers; none last), then lower load. */
+		const score = function(m) { return m.score == null ? Infinity : m.score; };
+		const order = function(a, b) {
+			return natural(a.city, b.city) || (score(a) - score(b)) || (a.load - b.load) || natural(a.names[0], b.names[0]);
 		};
-		const num = function(v) { return v == null ? Infinity : v; };
-		const order = this.sort === 'latency'
-			? function(a, b) {
-				return (ms(a) - ms(b)) || (num(a.score) - num(b.score)) || (a.load - b.load) || natural(a.names[0], b.names[0]);
-			}
-			: function(a, b) { return natural(a.city, b.city) || natural(a.names[0], b.names[0]); };
 
 		const handshake = function(m) {
 			if (m.id === current) return E('strong', {}, _('connected'));
@@ -499,27 +511,7 @@ return view.extend({
 			}, 250);
 		});
 
-		const multi = Object.keys(byCountry).length > 1 || (this.listing.selected || []).length !== 1;
-		const cityNames = Object.keys(cities).sort(natural);
-		const city = E('select', { 'class': 'cbi-input-select' }, [ E('option', { 'value': '' }, _('All cities')) ]
-			.concat(cityNames.map(function(c) {
-				return E('option', { 'value': c }, multi ? '%s (%s)'.format(c, countryName(cities[c])) : c);
-			})));
-		city.value = cityNames.indexOf(this.city) >= 0 ? this.city : '';
-		city.addEventListener('change', function() {
-			self.city = city.value;
-			dom.content(self.serversNode, self.renderServers());
-		});
-		const sort = E('select', { 'class': 'cbi-input-select' }, [
-			E('option', { 'value': 'city' }, _('City')),
-			E('option', { 'value': 'latency' }, _('Latency, then Score, then Load'))
-		]);
-		sort.value = this.sort;
-		sort.addEventListener('change', function() {
-			self.sort = sort.value;
-			saveSort(sort.value);
-			dom.content(self.serversNode, self.renderServers());
-		});
+		const multi = (this.listing.selected || []).length !== 1;
 		const field = function(title, node) {
 			return E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, title),
 				E('div', { 'class': 'cbi-value-field' }, node) ]);
@@ -527,11 +519,10 @@ return view.extend({
 
 		return E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('Servers')),
-			E('p', {}, _('Servers that share one machine are listed together: they are the same WireGuard endpoint. Star servers to have wgswitch test them by default and fail over to them; starred servers are shown whichever countries are selected. Score: Proton\'s rating for your location, lower is better. Latency: the last handshake test.')),
+			E('p', {}, _('Servers that share one machine are listed together: they are the same WireGuard endpoint. Star servers to have wgswitch test them by default and fail over to them; starred servers are shown whichever countries are selected. Score: Proton\'s rating for your location, lower is better.')),
 			ready ? '' : E('div', { 'class': 'alert-message notice' }, _('This router\'s WireGuard key is still being created.')),
 			field(_('Countries'), this.countryPicker()),
-			field(_('City'), city),
-			field(_('Sort by'), sort),
+			field(_('Cities'), this.cityPicker(cities, multi)),
 			search,
 			countries.length ? E('div', {}, sections) : E('p', {}, E('em', {}, _('No servers match.')))
 		]);

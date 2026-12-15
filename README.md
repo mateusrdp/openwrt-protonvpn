@@ -130,9 +130,9 @@ answering, switch off whatever routes clients into the tunnel (what your
    servers, reconnects, and revokes the old key.
 4. **Choose your countries** in **Countries** (saved, option `country`;
    none = all). Only those countries' servers, plus your starred ones, are
-   sent to the page; the router keeps the full list. Narrow it further by
-   **City**, and **Sort by** city or by latency (wgswitch's last handshake
-   test), then Score, then load.
+   sent to the page; the router keeps the full list. Narrow it further with
+   **Cities** (saved, option `city`). Within each country, servers are
+   sorted by city, then Proton's Score (lower is better), then load.
 5. **Connect** to any server. The server list shows physical machines:
    servers sharing one machine are the same WireGuard endpoint.
 6. **Star** the servers you like. Starred servers are what wgswitch tests by
