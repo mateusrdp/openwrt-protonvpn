@@ -1,0 +1,111 @@
+name: release
+
+# Runs on every push to main, i.e. when develop is merged into main.
+# Builds main with the ci workflow (checks + signed .apk build) and, if
+# PKG_VERSION hasn't been released yet, publishes it:
+#   - a GitHub Release vX.Y.Z with the .apk files, tagged on that commit
+#   - the signed apk feed on GitHub Pages:
+#       https://<owner>.github.io/<repo>/packages.adb
+# A merge without a version bump builds and checks, but publishes nothing:
+# routers only upgrade to a higher version anyway.
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  decide:
+    needs: ci
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version to publish
+        id: v
+        env:
+          PACKAGES: ${{ needs.ci.outputs.packages }}
+          VERSION: ${{ needs.ci.outputs.version }}
+        run: |
+          if [ -z "$PACKAGES" ]; then
+            echo "::notice::no packages yet: nothing to publish"; exit 0
+          fi
+          tag="v$VERSION"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "::notice::$tag is already released: bump PKG_VERSION in both Makefiles (on develop) to publish"
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Publishing **$tag** from \`${GITHUB_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  github-release:
+    needs: decide
+    if: needs.decide.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: feed
+          path: dist
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.decide.outputs.tag }}
+        run: gh release create "$TAG" dist/*.apk keys/protonvpn.pem --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+
+  pages:
+    needs: decide
+    if: needs.decide.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: feed
+          path: site
+      - name: Feed page
+        env:
+          TAG: ${{ needs.decide.outputs.tag }}
+        run: |
+          cp keys/protonvpn.pem site/
+          owner="${GITHUB_REPOSITORY_OWNER}"
+          base="https://${owner}.github.io/${GITHUB_REPOSITORY#*/}"
+          cat > site/index.html <<EOF
+          <!doctype html><meta charset="utf-8"><title>openwrt-protonvpn apk feed</title>
+          <h1>openwrt-protonvpn apk feed (OpenWrt 25.12+)</h1>
+          <p>On the router:</p>
+          <pre># wgswitch (the tunnel manager this add-on uses), if not added yet
+          wget -O /etc/apk/keys/wgswitch.pem https://${owner}.github.io/openwrt-wgswitch/wgswitch.pem
+          echo 'https://${owner}.github.io/openwrt-wgswitch/packages.adb' > /etc/apk/repositories.d/wgswitch.list
+          # this feed
+          wget -O /etc/apk/keys/protonvpn.pem ${base}/protonvpn.pem
+          echo '${base}/packages.adb' > /etc/apk/repositories.d/protonvpn.list
+          apk update &amp;&amp; apk add protonvpn luci-app-protonvpn</pre>
+          <p>Release: ${TAG}. Source: <a href="https://github.com/${GITHUB_REPOSITORY}">${GITHUB_REPOSITORY}</a></p>
+          EOF
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,148 @@
+name: ci
+
+# Checks and an .apk build for every push to develop and every pull request.
+# The release workflow runs this same file on main before publishing.
+
+on:
+  push:
+    branches: [ develop ]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      packages:
+        description: '1 when protonvpn/ and luci-app-protonvpn/ exist'
+        value: ${{ jobs.build.outputs.packages }}
+      version:
+        description: 'PKG_VERSION of both packages'
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+env:
+  OPENWRT_VERSION: 25.12.6
+  OPENWRT_SERIES: '25.12'
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: No WireGuard configs, keys or credentials - ever (whole history)
+        run: sh scripts/check-secrets.sh --history
+
+      - name: Tools
+        run: |
+          # System packages, not pip: the probe runs with python3 -I, which
+          # ignores the user site-packages where a non-root pip installs.
+          sudo apt-get update -q
+          sudo apt-get install -y -q shellcheck jq gpgv python3-bcrypt python3-cryptography python3-nacl
+
+      - name: shellcheck
+        run: shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit
+
+      - name: JSON and Python syntax
+        run: |
+          for f in .claude/settings.json doc/*.json; do jq empty "$f"; done
+          python3 -I -m py_compile probe/*.py
+
+      - name: SRP, modulus signature and key derivation vs Proton's test vectors
+        run: |
+          # Pinned to the baseline in doc/PROTON_API.md; bump both together.
+          git clone -q https://github.com/ProtonVPN/python-proton-core /tmp/proton-core
+          git -C /tmp/proton-core checkout -q 9bd4662ddde2d439e4e8c900f0431e23958bd512
+          python3 -I probe/selftest.py /tmp/proton-core
+
+  build:
+    needs: checks
+    runs-on: ubuntu-24.04
+    outputs:
+      packages: ${{ steps.pkgs.outputs.present }}
+      version: ${{ steps.pkgs.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Packages present?
+        id: pkgs
+        run: |
+          # Until the packages exist this job only reports, so CI stays green
+          # and the release workflow has nothing to publish.
+          if [ -f protonvpn/Makefile ] && [ -f luci-app-protonvpn/Makefile ]; then
+            v=$(sed -n 's/^PKG_VERSION:=//p' protonvpn/Makefile)
+            l=$(sed -n 's/^PKG_VERSION:=//p' luci-app-protonvpn/Makefile)
+            [ "$v" = "$l" ] || { echo "::error::PKG_VERSION differs: protonvpn $v, luci-app-protonvpn $l"; exit 1; }
+            printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::PKG_VERSION '$v' is not X.Y.Z"; exit 1; }
+            echo "present=1" >> "$GITHUB_OUTPUT"
+            echo "version=$v" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::no packages yet (protonvpn/, luci-app-protonvpn/): nothing to build"
+          fi
+
+      - name: Pick the OpenWrt SDK image
+        if: steps.pkgs.outputs.present
+        id: sdk
+        run: |
+          # The packages are architecture-independent (PKGARCH:=all), so any
+          # 25.12 SDK builds them for every device. gh-action-sdk (v11+) pulls
+          # ghcr.io/openwrt/sdk:$ARCH, so check that registry - not Docker Hub,
+          # where tags can differ. Image tag naming has varied between
+          # releases: use the first candidate that exists.
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:openwrt/sdk:pull" | jq -r .token)
+          accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
+          for t in "x86_64-${OPENWRT_VERSION}" "x86_64-v${OPENWRT_VERSION}" "x86_64-openwrt-${OPENWRT_SERIES}" "x86_64-${OPENWRT_SERIES}"; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" -H "Accept: $accept" \
+              "https://ghcr.io/v2/openwrt/sdk/manifests/$t")
+            echo "ghcr.io/openwrt/sdk:$t -> HTTP $code"
+            if [ "$code" = 200 ]; then
+              echo "Using ghcr.io/openwrt/sdk:$t"; echo "arch=$t" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          done
+          echo "::error::no ghcr.io/openwrt/sdk image found for ${OPENWRT_VERSION}"; exit 1
+
+      - name: Signing key matches keys/protonvpn.pem
+        if: steps.pkgs.outputs.present
+        env:
+          APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
+        run: |
+          [ -n "$APK_SIGN_KEY" ] || { echo "::error::secret APK_SIGN_KEY is not set (run setup-repo.sh)"; exit 1; }
+          printf '%s\n' "$APK_SIGN_KEY" | openssl ec -pubout 2>/dev/null > /tmp/derived.pem
+          diff -q /tmp/derived.pem keys/protonvpn.pem || { echo "::error::APK_SIGN_KEY does not match keys/protonvpn.pem"; exit 1; }
+
+      - name: Build with the OpenWrt SDK
+        if: steps.pkgs.outputs.present
+        uses: openwrt/gh-action-sdk@v11
+        env:
+          ARCH: ${{ steps.sdk.outputs.arch }}
+          FEEDNAME: protonvpn
+          PACKAGES: protonvpn luci-app-protonvpn
+          INDEX: 1
+          PRIVATE_KEY: ${{ secrets.APK_SIGN_KEY }}
+          NO_SHFMT_CHECK: 1
+          V: s
+
+      - name: Collect the feed
+        if: steps.pkgs.outputs.present
+        run: |
+          mkdir -p dist
+          find bin/packages -path '*/protonvpn/*' -type f \( -name '*.apk' -o -name 'packages.adb' -o -name 'index.json' \) -exec cp {} dist/ \;
+          ls -la dist
+          ls dist/protonvpn-*.apk dist/luci-app-protonvpn-*.apk >/dev/null
+
+      - uses: actions/upload-artifact@v7
+        if: steps.pkgs.outputs.present
+        with:
+          name: feed
+          path: dist/
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: build-logs
+          path: logs/
+          if-no-files-found: ignore

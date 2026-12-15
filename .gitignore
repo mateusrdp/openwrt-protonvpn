@@ -1,0 +1,25 @@
+# NEVER commit WireGuard configs, keys or Proton credentials (also enforced by
+# .githooks/pre-commit and CI - see scripts/check-secrets.sh)
+*.conf
+*.key
+*.pem
+!keys/protonvpn.pem
+*.psk
+.env
+.env.*
+secrets/
+session.json
+# probe reports: sanitised, but they describe your account and stay local
+protonvpn-test-*.json
+protonvpn-timing-*.json
+protonvpn-netshield-*.json
+# personal Claude Code settings (the shared ones are .claude/settings.json)
+.claude/settings.local.json
+
+# build output and caches
+bin/
+dist/
+logs/
+*.apk
+*.ipk
+__pycache__/
