@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=protonvpn
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_MAINTAINER:=Mateus <mateusrdp@users.noreply.github.com>
 PKG_LICENSE:=GPL-3.0-or-later
@@ -16,13 +16,15 @@ include $(INCLUDE_DIR)/package.mk
 # metadata, and apk mode wants a version on each. Python is only for
 # Proton's login (bcrypt, 2048-bit SRP, Ed25519) and its API; connecting
 # is plain sh through wgswitch, which must have profile providers (0.2.0).
+# No ca-certs: it is virtual (ca-bundle, ca-certificates) and has no version,
+# so "ca-certs>=0" can never be met; python3-openssl pulls it in anyway.
 define Package/protonvpn
   SECTION:=net
   CATEGORY:=Network
   SUBMENU:=VPN
   TITLE:=Proton VPN for wgswitch: account, certificate and server list
   URL:=https://github.com/mateusrdp/openwrt-protonvpn
-  EXTRA_DEPENDS:=wgswitch (>=0.2.0), python3-light (>=3.11), python3-urllib (>=3.11), python3-openssl (>=3.11), python3-bcrypt (>=0), python3-cryptography (>=0), gpgv2 (>=0), ca-certs (>=0)
+  EXTRA_DEPENDS:=wgswitch (>=0.2.0), python3-light (>=3.11), python3-urllib (>=3.11), python3-openssl (>=3.11), python3-bcrypt (>=0), python3-cryptography (>=0), gpgv2 (>=0)
   PKGARCH:=all
 endef
 
