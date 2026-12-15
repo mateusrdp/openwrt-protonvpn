@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=protonvpn
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_MAINTAINER:=Mateus <mateusrdp@users.noreply.github.com>
 PKG_LICENSE:=GPL-3.0-or-later

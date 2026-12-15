@@ -68,6 +68,7 @@ class Proton:
         self.refresh_tokens = set()
         self.srp = None
         self.expire_access = False
+        self.drop_modulus = False
         k1, k2, k3 = wgkey(), wgkey(), wgkey()
         self.logicals = [
             {"Name": "CH#2", "EntryCountry": "CH", "ExitCountry": "CH", "City": "Zurich", "Tier": 2,
@@ -127,9 +128,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "WebUrl": "https://verify.example/?methods=captcha,email&token=hv-token"}})
             P.srp = TestServer()
             P.srp.setup(body["Username"], MODULUS, VERIFIER)
-            return self.reply(200, {"Code": 1000, "Modulus": SIGNED["SignedModulus"], "Version": 4,
-                                    "ServerEphemeral": base64.b64encode(P.srp.get_challenge()).decode(),
-                                    "Salt": base64.b64encode(SALT).decode(), "SRPSession": "srp-1"})
+            info = {"Code": 1000, "Modulus": SIGNED["SignedModulus"], "Version": 4,
+                    "ServerEphemeral": base64.b64encode(P.srp.get_challenge()).decode(),
+                    "Salt": base64.b64encode(SALT).decode(), "SRPSession": "srp-1"}
+            if P.drop_modulus:
+                del info["Modulus"]
+            return self.reply(200, info)
         if route == "/auth" and method == "POST":
             proof = P.srp.process_challenge(base64.b64decode(body["ClientEphemeral"]),
                                             base64.b64decode(body["ClientProof"]))
@@ -456,6 +460,44 @@ rc, out, raw = helper("reset")
 check(rc == 0 and len(P.revoked) == 1, "certificate revoked", raw)
 check(not any(os.path.exists(os.path.join(ETC, f)) for f in ("key.pem", "wg.key", "cert.json", "session.json")),
       "key, certificate and session gone")
+
+t("modulus: gpgv that verifies but prints nothing (OpenWrt 25.12's gpgv2)")
+fresh()
+SILENT = os.path.join(TMP, "silent-gpgv")
+os.makedirs(SILENT)
+with open(os.path.join(SILENT, "gpgv"), "w") as f:
+    f.write(f"#!/bin/sh\nexec {shutil.which('gpgv')} \"$@\" >/dev/null\n")
+os.chmod(os.path.join(SILENT, "gpgv"), 0o755)
+_path = ENV["PATH"]
+ENV["PATH"] = f"{SILENT}:{_path}"
+rc, out, raw = helper("login", USER, stdin=PASSWORD + "\n")
+ENV["PATH"] = _path
+check(rc == 0 and out == {"ok": True}, "signs in with the signed text taken from the message", raw)
+
+t("modulus: only a single, plain cleartext-signed message is accepted")
+good = SIGNED["SignedModulus"]
+check(pv.cleartext_body(good).strip() == good.split("\n\n", 1)[1].split("\n-----BEGIN PGP SIGNATURE")[0].strip(),
+      "body extracted")
+check(pv.cleartext_body(good.replace("\n", "\r\n")) == pv.cleartext_body(good), "CRLF tolerated")
+check(pv.cleartext_body("-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n- -dash\n-----BEGIN PGP SIGNATURE-----\nx\n")
+      == "-dash", "dash-escaping undone")
+for bad, why in ((good + "\n" + good, "two messages"), ("junk\n" + good, "text before the message"),
+                 (good.replace("Hash: SHA256", "Comment: x"), "a header other than Hash")):
+    try:
+        pv.cleartext_body(bad)
+        check(False, f"refused: {why}")
+    except pv.Error:
+        check(True, f"refused: {why}")
+
+t("unexpected failure: reported to LuCI and the log, no traceback lost")
+fresh(); P.drop_modulus = True
+res = os.path.join(TMP, "result.json")
+rc, out, raw = helper("login", USER, "--result", res, stdin=PASSWORD + "\n")
+got = json.load(open(res)) if os.path.exists(res) else {}
+check(rc == 1 and got.get("error", "").startswith("internal error: KeyError in cmd_login()"),
+      "result file says what failed", (got, raw))
+check("Traceback" not in raw, "no raw traceback", raw)
+no_secret_anywhere(PASSWORD, "the password")
 
 t("client identity: every call presents the Linux client's version")
 check(all(c[3].get("x-pm-appversion", "").startswith("linux-vpn-gui@") for c in P.calls), "appversion header")

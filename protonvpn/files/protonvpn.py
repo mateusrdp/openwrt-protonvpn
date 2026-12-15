@@ -32,6 +32,7 @@ import sys
 import syslog
 import tempfile
 import time
+import traceback
 import urllib.error
 import urllib.request
 
@@ -285,6 +286,21 @@ def srp_proofs(password, modulus_bytes, salt, server_ephemeral, version):
     return to_bytes(A), M, pmhash(to_bytes(A) + M + K)
 
 
+def cleartext_body(armored):
+    """The text a PGP cleartext signature covers (RFC 4880 7.1). Exactly one
+    signed message, nothing before it, only Hash: headers: anything else is
+    refused rather than guessed at."""
+    lines = armored.replace("\r\n", "\n").strip().split("\n")
+    if (lines[0] != "-----BEGIN PGP SIGNED MESSAGE-----"
+            or armored.count("-----BEGIN PGP SIGNED MESSAGE-----") != 1
+            or armored.count("-----BEGIN PGP SIGNATURE-----") != 1 or "" not in lines):
+        raise Error("Proton's SRP modulus isn't a single signed message; refusing to sign in")
+    blank, end = lines.index(""), lines.index("-----BEGIN PGP SIGNATURE-----")
+    if blank > end or not all(h.startswith("Hash: ") for h in lines[1:blank]):
+        raise Error("Proton's SRP modulus isn't a single signed message; refusing to sign in")
+    return "\n".join(ln[2:] if ln.startswith("- ") else ln for ln in lines[blank + 1:end])
+
+
 def verify_modulus(armored):
     """Proton signs the modulus; refuse anything gpgv doesn't verify."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -300,7 +316,16 @@ def verify_modulus(armored):
     valid = [ln.split() for ln in p.stderr.splitlines() if ln.startswith("[GNUPG:] VALIDSIG ")]
     if p.returncode != 0 or not valid or valid[0][-1].lower() != SRP_MODULUS_FINGERPRINT:
         raise Error("Proton's SRP modulus signature didn't verify; refusing to sign in")
-    return base64.b64decode(p.stdout.strip())
+    # OpenWrt's gpgv (gpgv2 on 25.12) verifies but writes nothing for
+    # "--output -", so the signed text comes from the message itself; where
+    # gpgv does print it, the two must agree.
+    text = cleartext_body(armored).strip()
+    if p.stdout.strip() and p.stdout.strip() != text:
+        raise Error("Proton's SRP modulus doesn't match what gpgv verified; refusing to sign in")
+    modulus = base64.b64decode(text)
+    if len(modulus) != 256 or not modulus[0] & 1:         # little-endian: odd, 2048-bit
+        raise Error("Proton's SRP modulus isn't a 2048-bit odd number; refusing to sign in")
+    return modulus
 
 
 # ---------------------------------------------------------------- keys
@@ -706,11 +731,22 @@ def main():
     try:
         args.f(args)
     except Error as e:
-        out = {"error": str(e)}
-        if getattr(args, "result", None):
-            write_private(args.result, json.dumps(out))
-        print(json.dumps(out))
-        sys.exit(1)
+        fail(args, str(e))
+    except Exception as e:
+        # anything unforeseen still reaches LuCI and the log: the exception
+        # type and where it happened, no values (they could hold secrets)
+        where = traceback.extract_tb(e.__traceback__)[-1]
+        msg = f"internal error: {type(e).__name__} in {where.name}() line {where.lineno}"
+        log(f"{args.cmd}: {msg}", syslog.LOG_ERR)
+        fail(args, msg + "; please report it")
+
+
+def fail(args, message):
+    out = {"error": message}
+    if getattr(args, "result", None):
+        write_private(args.result, json.dumps(out))
+    print(json.dumps(out))
+    sys.exit(1)
 
 
 if __name__ == "__main__":

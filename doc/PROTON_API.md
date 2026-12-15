@@ -74,6 +74,10 @@ the last full run, for comparison with a new `probe/run-all.py` report.
    This guards against a substituted weak modulus.
    - `gpgv` with a de-armored keyring works.
    - On OpenWrt this needs the `gpgv2` package.
+   - Take the signed text (one base64 line, 256 bytes little-endian) from
+     the cleartext message itself. OpenWrt 25.12's `gpgv` verifies but
+     writes nothing for `--output -` (router, 2026-12-15); Debian's 2.4.4
+     does print it.
 3. **SRP-6a with Proton's variant.** Everything is 2048-bit and
    little-endian, and all hashes are `PMHash`: four SHA-512s of
    `data‖0..3`, concatenated (256 bytes).
