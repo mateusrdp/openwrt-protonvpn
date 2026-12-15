@@ -1,0 +1,59 @@
+'use strict';
+
+// rpcd plugin: Proton sign-in for luci-app-protonvpn.
+//
+// The password (and the 2FA code) arrive in the ubus call's JSON and are
+// written straight to the helper's stdin. They never appear on a command
+// line (visible in ps), in a file or in uci. The helper writes its result,
+// which holds no secrets, to a 0600 file this plugin reads and removes.
+
+import { popen, readfile, unlink } from 'fs';
+
+const HELPER = '/usr/sbin/protonvpn';
+const RESULT = '/var/run/protonvpn/login-result.json';
+
+function shellquote(s) {
+	return "'" + replace(s, "'", "'\\''") + "'";
+}
+
+function run(args, secret) {
+	if (index(secret, '\n') >= 0)
+		return { error: 'invalid input' };
+	unlink(RESULT);
+	const p = popen(`${HELPER} ${args} --result ${RESULT} >/dev/null 2>&1`, 'w');
+	if (!p)
+		return { error: 'cannot run the Proton VPN helper' };
+	p.write(secret + '\n');
+	p.close();
+	const out = readfile(RESULT);
+	unlink(RESULT);
+	return out ? json(out) : { error: 'no answer from the Proton VPN helper' };
+}
+
+return {
+	'luci.protonvpn': {
+		login: {
+			args: { username: 'username', password: 'password', hv_token: 'token', hv_type: 'type' },
+			call: function(req) {
+				const a = req.args;
+				if (!match(a.username ?? '', /^[A-Za-z0-9._@+-]{1,128}$/))
+					return { error: 'invalid username' };
+				let args = 'login ' + shellquote(a.username);
+				if (a.hv_token) {
+					if (!match(a.hv_token, /^[A-Za-z0-9._:-]{1,512}$/) || !match(a.hv_type ?? 'captcha', /^[a-z,-]{1,64}$/))
+						return { error: 'invalid verification token' };
+					args += ' --hv-token ' + shellquote(a.hv_token) + ' --hv-type ' + shellquote(a.hv_type ?? 'captcha');
+				}
+				return run(args, a.password ?? '');
+			}
+		},
+		twofa: {
+			args: { code: 'code' },
+			call: function(req) {
+				if (!match(req.args.code ?? '', /^[0-9]{6,8}$/))
+					return { error: 'enter the 6-digit code from your authenticator app' };
+				return run('2fa', req.args.code);
+			}
+		}
+	}
+};

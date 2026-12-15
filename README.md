@@ -7,17 +7,17 @@ pick, and shows Proton's whole server list in LuCI. wgswitch does the
 tunnel work: connecting, handshake speed tests, health checks, the kill
 switch and the connect/disconnect hook.
 
-> **Status: in development.** This repository holds the API research
-> (`doc/PROTON_API.md`), the test tools (`probe/`) and the release pipeline.
-> The packages are being built on the `develop` branch. The apk feed below
-> goes live with the first release; until then `apk update` will fail on it.
+> **Status: 0.1.0, first version, not yet tested on a router.** The
+> Proton side is tested against the live API (`probe/`) and offline in CI
+> (`tests/run.py`). Needs wgswitch 0.2.0 or newer (profile providers). The
+> apk feed below goes live with the first release.
 
 Unofficial. Not affiliated with or endorsed by Proton AG. It uses Proton's
 private API the way their open-source Linux client does, so a Proton update
 can break it until this project catches up (see "When Proton changes
 something").
 
-## What it does (once released)
+## What it does
 
 - **Server list:**
   - grouped by country (collapsible) and sorted by city;
@@ -73,7 +73,7 @@ wgswitch must be installed first in that case.
 
 Then open **LuCI > Network > VPN > Proton VPN** and sign in.
 
-## Your Proton password (as designed)
+## Your Proton password
 
 - The password field is write-only. The password is used to sign in, then
   discarded; it is never written to `/etc/config` or anywhere else.
@@ -84,6 +84,37 @@ Then open **LuCI > Network > VPN > Proton VPN** and sign in.
   from a router.
 - **CAPTCHA:** if Proton asks for one, LuCI shows the link. Complete it on
   any device, then press continue.
+
+## Using it
+
+1. **Sign in** on **Network › Proton VPN**. Give the 2FA code if asked; if
+   Proton wants a CAPTCHA, the page shows the link.
+2. The router then creates its WireGuard key and loads the server list. The
+   key appears in your Proton dashboard as one WireGuard configuration,
+   named "OpenWrt <hostname>" (option `device_name`).
+3. **Pick options** (NetShield, Moderate NAT, NAT-PMP, VPN Accelerator) and
+   press **Apply options**. Proton's servers apply options per key, so each
+   change creates a new key, waits about 30 s for it to reach Proton's
+   servers, reconnects, and revokes the old key.
+4. **Connect** to any server. The server list shows physical machines:
+   servers sharing one machine are the same WireGuard endpoint.
+5. **Star** the servers you like. Starred servers are what wgswitch tests by
+   default and what its kill switch fails over to. Status, health checks and
+   the kill switch settings are on **Network › VPN**.
+
+The CLI does the same from a shell:
+
+```
+protonvpn status                 account, certificate, options, server list
+protonvpn servers                refresh the server list
+protonvpn apply                  make the certificate match /etc/config/protonvpn
+protonvpn logout | reset         sign out | also revoke the key in your account
+wgswitch connect protonvpn.CH-2  connect to a server by its id
+```
+
+Upkeep runs at boot and every 3 hours from cron (`protonvpn maintain`): it
+refreshes the list, keeps the session alive and renews the certificate
+before it expires.
 
 ## When Proton changes something
 

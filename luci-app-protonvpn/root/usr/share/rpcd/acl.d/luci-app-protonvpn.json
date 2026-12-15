@@ -1,0 +1,24 @@
+{
+	"luci-app-protonvpn": {
+		"description": "Grant access to Proton VPN (account, options, servers)",
+		"read": {
+			"file": {
+				"/usr/sbin/protonvpn status": [ "exec" ],
+				"/var/run/protonvpn/servers.json": [ "read" ],
+				"/usr/sbin/wgswitch status --json": [ "exec" ],
+				"/usr/sbin/wgswitch results --json": [ "exec" ]
+			},
+			"uci": [ "protonvpn" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.protonvpn": [ "login", "twofa" ]
+			},
+			"file": {
+				"/usr/sbin/protonvpn *": [ "exec" ],
+				"/usr/sbin/wgswitch *": [ "exec" ]
+			},
+			"uci": [ "protonvpn" ]
+		}
+	}
+}

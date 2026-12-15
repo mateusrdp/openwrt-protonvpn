@@ -42,10 +42,15 @@ work (connect, tests, health, kill switch, hook).
 
 ```sh
 sh scripts/check-secrets.sh --all
-shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit
-python3 -I -m py_compile probe/*.py
-python3 -I probe/selftest.py <python-proton-core checkout>   # SRP + key derivation
+shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit protonvpn/files/provider.sh
+python3 -I -m py_compile probe/*.py protonvpn/files/protonvpn.py tests/run.py
+python3 -I probe/selftest.py <python-proton-core checkout>   # SRP + key derivation, both implementations
+python3 -I tests/run.py <python-proton-core checkout>        # router side against a fake Proton API
 ```
+
+New router behaviour gets a test in `tests/run.py` (extend its fake Proton
+API as needed). CI also syntax-checks the LuCI view and compiles the rpcd
+ucode plugin.
 
 ## Layout
 
@@ -54,8 +59,11 @@ doc/PROTON_API.md            the API contract: verified facts, measurements, ope
 doc/proton-api-shapes.json   response structure baseline (from probe/run-all.py)
 probe/                       live API test scripts the owner runs (see probe/README.md)
 .claude/skills/proton-api-check/   procedure for analysing a Proton API change
-protonvpn/                   OpenWrt package (to come): API helper + wgswitch provider
-luci-app-protonvpn/          LuCI page (to come)
+protonvpn/files/protonvpn.py     /usr/sbin/protonvpn: login, server list, certificate, key rotation
+protonvpn/files/provider.sh      wgswitch profile provider (sh; renders configs, no Python)
+protonvpn/files/protonvpn.{config,init,keep}   uci defaults, boot upkeep, sysupgrade keep list
+luci-app-protonvpn/          LuCI page (view/protonvpn/main.js), rpcd ucode plugin for sign-in, ACL, menu
+tests/run.py                 offline tests: fake Proton API (real SRP), uci/wgswitch stand-ins
 scripts/check-secrets.sh     secret guard
 setup-repo.sh                creates/configures the GitHub repo (already run; re-runnable)
 .github/workflows/ci.yml     checks + build (develop, pull requests)

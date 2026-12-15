@@ -40,15 +40,28 @@ jobs:
           # System packages, not pip: the probe runs with python3 -I, which
           # ignores the user site-packages where a non-root pip installs.
           sudo apt-get update -q
-          sudo apt-get install -y -q shellcheck jq gpgv python3-bcrypt python3-cryptography python3-nacl
+          sudo apt-get install -y -q shellcheck jq gpgv python3-bcrypt python3-cryptography python3-nacl \
+            libjson-c-dev cmake
 
       - name: shellcheck
-        run: shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit
+        run: shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit protonvpn/files/provider.sh
 
-      - name: JSON and Python syntax
+      - name: JSON, Python and JavaScript syntax
         run: |
-          for f in .claude/settings.json doc/*.json; do jq empty "$f"; done
-          python3 -I -m py_compile probe/*.py
+          for f in .claude/settings.json doc/*.json luci-app-protonvpn/root/usr/share/*/*/*.json; do jq empty "$f"; done
+          python3 -I -m py_compile probe/*.py protonvpn/files/protonvpn.py tests/run.py
+          { echo '(function(){'; cat luci-app-protonvpn/htdocs/luci-static/resources/view/protonvpn/main.js; echo '})'; } > /tmp/view.js
+          node --check /tmp/view.js
+
+      - name: rpcd ucode plugin compiles
+        run: |
+          # OpenWrt's ucode isn't packaged for Ubuntu: build just the
+          # interpreter (with its fs module) and compile the plugin.
+          git clone -q --depth 1 https://github.com/jow-/ucode /tmp/ucode
+          cmake -S /tmp/ucode -B /tmp/ucode/build -DUBUS_SUPPORT=OFF -DUCI_SUPPORT=OFF -DULOOP_SUPPORT=OFF \
+            -DRTNL_SUPPORT=OFF -DNL80211_SUPPORT=OFF -DRESOLV_SUPPORT=OFF -DSOCKET_SUPPORT=OFF >/dev/null
+          make -C /tmp/ucode/build -j"$(nproc)" >/dev/null
+          /tmp/ucode/build/ucode -c -o /tmp/plugin.ucb luci-app-protonvpn/root/usr/share/rpcd/ucode/luci.protonvpn
 
       - name: SRP, modulus signature and key derivation vs Proton's test vectors
         run: |
@@ -56,6 +69,9 @@ jobs:
           git clone -q https://github.com/ProtonVPN/python-proton-core /tmp/proton-core
           git -C /tmp/proton-core checkout -q 9bd4662ddde2d439e4e8c900f0431e23958bd512
           python3 -I probe/selftest.py /tmp/proton-core
+
+      - name: Router helper and wgswitch provider (offline, fake Proton API)
+        run: python3 -I tests/run.py /tmp/proton-core -v
 
   build:
     needs: checks
