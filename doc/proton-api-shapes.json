@@ -1,0 +1,334 @@
+{
+ "recorded": "2026-12-15",
+ "source": "probe/run-all.py 2026-12-15.6",
+ "appversion": "linux-vpn-gui@7.0.0+x86-64",
+ "calls": [
+  {
+   "method": "POST",
+   "route": "/auth/info",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "Code": 1000,
+    "Modulus": "<str>",
+    "ServerEphemeral": "<str>",
+    "Version": 4,
+    "Salt": "<str>",
+    "SRPSession": "<str>",
+    "Username": "<str>",
+    "ClaimedAddresses": []
+   }
+  },
+  {
+   "method": "POST",
+   "route": "/auth",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "Code": 1000,
+    "ExpiresIn": 1799,
+    "LocalID": 0,
+    "TokenType": "Bearer",
+    "AccessToken": "<str>",
+    "RefreshToken": "<str>",
+    "Scopes": [
+     "self",
+     "... 4 items"
+    ],
+    "UID": "<str>",
+    "UserID": "<str>",
+    "EventID": "<str>",
+    "PasswordMode": 1,
+    "ServerProof": "<str>",
+    "Scope": "self parent user twofactor",
+    "Uid": "<str>",
+    "TwoFactor": 1,
+    "2FA": {
+     "Enabled": 3,
+     "FIDO2": "<dict>",
+     "TOTP": 1
+    },
+    "TemporaryPassword": 0,
+    "HasRecoveryEmail": true,
+    "HasRecoveryPhone": true,
+    "HasRecoveryPhrase": true
+   }
+  },
+  {
+   "method": "POST",
+   "route": "/auth/2fa",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "Code": 1000,
+    "Scope": "self parent user loggedin vpn verified settings",
+    "Scopes": [
+     "self",
+     "... 7 items"
+    ]
+   }
+  },
+  {
+   "method": "POST",
+   "route": "/auth/refresh",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "Code": 1000,
+    "AccessToken": "<str>",
+    "ExpiresIn": 2592000,
+    "TokenType": "Bearer",
+    "Scope": "self parent user loggedin vpn verified settings",
+    "Scopes": [
+     "self",
+     "... 7 items"
+    ],
+    "Uid": "<str>",
+    "UID": "<str>",
+    "RefreshToken": "<str>",
+    "LocalID": 0,
+    "RefreshCounter": 1
+   }
+  },
+  {
+   "method": "GET",
+   "route": "/vpn/v2",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "Code": 1000,
+    "VPN": {
+     "ExpirationTime": 1,
+     "Name": "<str>",
+     "Password": "<str>",
+     "GroupID": "<str>",
+     "IsBusiness": false,
+     "Status": 1,
+     "BasePlan": "bundle2022",
+     "PlanName": "bundle2022",
+     "PlanTitle": "Proton Unlimited",
+     "MaxTier": 2,
+     "MaxConnect": 11,
+     "Groups": [
+      "vpn-paid",
+      "... 1 items"
+     ],
+     "NeedConnectionAllocation": false,
+     "BusinessEvents": false,
+     "NetShield": {
+      "Malware": true,
+      "AdsAndTrackers": true,
+      "AdultContent": true
+     },
+     "BrowserExtension": true,
+     "BrowserExtensionPlan": null,
+     "OnboardingCompletionTime": null
+    },
+    "Warnings": [],
+    "Services": 31,
+    "Subscribed": 31,
+    "Delinquent": "<int>",
+    "HasPaymentMethod": "<int>",
+    "Credit": "<int>",
+    "Currency": "<str>"
+   }
+  },
+  {
+   "method": "GET",
+   "route": "/vpn/v1/location",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "IP": "<str>",
+    "Lat": "<float>",
+    "Long": "<float>",
+    "Country": "AU",
+    "ISP": "<str>",
+    "Code": 1000
+   }
+  },
+  {
+   "method": "GET",
+   "route": "/vpn/v1/logicals",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "LogicalServers": [
+     {
+      "Name": "<str>",
+      "EntryCountry": "SE",
+      "ExitCountry": "JP",
+      "Domain": "se-jp-01.protonvpn.net",
+      "Tier": 2,
+      "Features": 1,
+      "Region": null,
+      "City": "Tokyo",
+      "Score": 2.9944383111,
+      "HostCountry": null,
+      "OrganizationID": null,
+      "VPNGatewayID": null,
+      "ID": "q8pWnpe8LXw5BMAN6XDyU23SE9ecXdB2U_As6yCRjB8wYokK6qMdVgCM6-h2bwRfWQ68raeFQoeaX8yD4NCkLA==",
+      "Location": {
+       "Lat": "<float>",
+       "Long": "<float>"
+      },
+      "Servers": [
+       {
+        "EntryIP": "185.159.156.56",
+        "ExitIP": "185.159.156.56",
+        "Domain": "node-jp-14.protonvpn.net",
+        "ID": "aEfN_z1CiM7SGJ-I6VZ_QqKcZMzWgHay12tAbTankrDc70PDA52c_jeqmj8Gjc_BQ4yy7tvxCkkZ7XWCw6lnKA==",
+        "Label": "",
+        "X25519PublicKey": "<wg-key>",
+        "Generation": 0,
+        "Status": 1,
+        "ServicesDown": 0,
+        "ServicesDownReason": null
+       },
+       "... 2 items"
+      ],
+      "Status": 1,
+      "Load": 52
+     },
+     "... 18836 items"
+    ],
+    "ResponseMetadata": {
+     "ListIsTruncated": false
+    },
+    "Code": 1000
+   }
+  },
+  {
+   "method": "GET",
+   "route": "/vpn/v2/logicals",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "Code": 1000,
+    "LogicalServers": [
+     {
+      "ID": "q8pWnpe8LXw5BMAN6XDyU23SE9ecXdB2U_As6yCRjB8wYokK6qMdVgCM6-h2bwRfWQ68raeFQoeaX8yD4NCkLA==",
+      "Name": "<str>",
+      "Tier": 2,
+      "Features": 1,
+      "EntryCountry": "SE",
+      "ExitCountry": "JP",
+      "City": "Tokyo",
+      "ExitLocation": {
+       "Latitude": 35.65,
+       "Longitude": 139.83
+      },
+      "EntryLocation": {
+       "Latitude": 35.65,
+       "Longitude": 139.83
+      },
+      "Servers": [
+       {
+        "EntryIP": "185.159.156.56",
+        "ExitIP": "185.159.156.56",
+        "Domain": "node-jp-14.protonvpn.net",
+        "ID": "aEfN_z1CiM7SGJ-I6VZ_QqKcZMzWgHay12tAbTankrDc70PDA52c_jeqmj8Gjc_BQ4yy7tvxCkkZ7XWCw6lnKA==",
+        "Label": "",
+        "X25519PublicKey": "<wg-key>",
+        "Generation": 0,
+        "Status": 1,
+        "ServicesDown": 0
+       },
+       "... 2 items"
+      ],
+      "StatusReference": {
+       "Index": 387,
+       "Cost": 0,
+       "Penalty": 1
+      }
+     },
+     "... 18836 items"
+    ],
+    "StatusID": "<str>",
+    "ResponseMetadata": {
+     "ListIsTruncated": false
+    }
+   }
+  },
+  {
+   "method": "GET",
+   "route": "/vpn/v2/status/<StatusID>/binary",
+   "status": 200,
+   "code": null,
+   "shape": "<163408 bytes>"
+  },
+  {
+   "method": "POST",
+   "route": "/vpn/v1/certificate",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "Code": 1000,
+    "SerialNumber": "<str>",
+    "ClientKeyFingerprint": "<str>",
+    "ClientKey": "<str>",
+    "Certificate": "<str>",
+    "ExpirationTime": 1797408899,
+    "RefreshTime": 1797387299,
+    "Mode": "persistent",
+    "DeviceName": "<str>",
+    "Features": {
+     "NetShieldLevel": 0,
+     "RandomNAT": true,
+     "PortForwarding": false,
+     "SplitTCP": true
+    },
+    "ServerPublicKeyMode": "EC",
+    "ServerPublicKey": "-----BEGIN PUBLIC KEY-----\n<ed25519-public-key>\n-----END PUBLIC KEY-----"
+   }
+  },
+  {
+   "method": "GET",
+   "route": "/vpn/v1/certificate/all",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "Code": 1000,
+    "Certificates": [
+     {
+      "SerialNumber": "<str>",
+      "Certificate": "<str>",
+      "ClientKeyFingerprint": "<str>",
+      "ClientKey": "<str>",
+      "ExpirationTime": 1797406931,
+      "RefreshTime": 1797385846,
+      "Mode": "persistent",
+      "DeviceName": "<str>",
+      "Features": {
+       "NetShieldLevel": 0,
+       "RandomNAT": true,
+       "PortForwarding": false,
+       "SplitTCP": true
+      }
+     },
+     "... 23 items"
+    ],
+    "Total": 28
+   }
+  },
+  {
+   "method": "DELETE",
+   "route": "/vpn/v1/certificate",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "Code": 1000,
+    "Count": 1
+   }
+  },
+  {
+   "method": "DELETE",
+   "route": "/auth",
+   "status": 200,
+   "code": 1000,
+   "shape": {
+    "Code": 1000
+   }
+  }
+ ]
+}
