@@ -61,7 +61,7 @@ jobs:
           cmake -S /tmp/ucode -B /tmp/ucode/build -DUBUS_SUPPORT=OFF -DUCI_SUPPORT=OFF -DULOOP_SUPPORT=OFF \
             -DRTNL_SUPPORT=OFF -DNL80211_SUPPORT=OFF -DRESOLV_SUPPORT=OFF -DSOCKET_SUPPORT=OFF >/dev/null
           make -C /tmp/ucode/build -j"$(nproc)" >/dev/null
-          /tmp/ucode/build/ucode -c -o /tmp/plugin.ucb luci-app-protonvpn/root/usr/share/rpcd/ucode/luci.protonvpn
+          /tmp/ucode/build/ucode -L /tmp/ucode/build -c -o /tmp/plugin.ucb luci-app-protonvpn/root/usr/share/rpcd/ucode/luci.protonvpn
 
       - name: SRP, modulus signature and key derivation vs Proton's test vectors
         run: |
