@@ -30,7 +30,7 @@ case "${1:-}" in
         ;;
     render)
         _id=${2:-}; _out=${3:-}
-        [ -n "$_id" ] && [ -n "$_out" ] || die "usage: render <id> <file>"
+        if [ -z "$_id" ] || [ -z "$_out" ]; then die "usage: render <id> <file>"; fi
         [ -r "$WG_KEY" ] || die "no Proton VPN key yet: sign in on the Proton VPN page"
         [ -r "$INDEX" ] || die "no Proton server list yet: sign in on the Proton VPN page"
         _line=$(awk -F '\t' -v id="$_id" '$1 == id { print; exit }' "$INDEX")
