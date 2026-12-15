@@ -79,7 +79,10 @@ WO4BAMcm1u02t4VKw++ttECPt+HUgPUq5pqQWe5Q2cW4TMsE
 -----END PGP PUBLIC KEY BLOCK-----"""
 SRP_MODULUS_FINGERPRINT = "248097092b458509c508dac0350585c4e9518f26"
 
+# Proton's Features bits that the list keeps (LuCI reads them as one number:
+# one field instead of five keeps the list small enough for ubus).
 FEATURE_BITS = {1: "secure_core", 2: "tor", 4: "p2p", 8: "streaming", 16: "ipv6"}
+FEATURE_MASK = sum(FEATURE_BITS)
 
 
 class Error(Exception):
@@ -523,6 +526,35 @@ def build_machines(logicals, max_tier):
     return out
 
 
+def pack_names(names):
+    """Names as one string, a repeated prefix written once:
+    ["AU#200", "AU#201", "AU#262"] -> "AU#200 201 262". The server names are
+    most of the list, and the list must fit one ubus message (LuCI unpacks)."""
+    out, prefix = [], None
+    for n in names:
+        base, sep, num = n.partition("#")
+        if sep and base == prefix and num.isdigit():
+            out.append(num)
+        else:
+            out.append(n)
+            prefix = base if sep else None
+    return " ".join(out)
+
+
+def make_listing(plan, max_tier, machines):
+    """What LuCI shows. It travels in one ubus message (1 MiB at most), so
+    no field is spent on what the page doesn't need."""
+    return {"updated": int(time.time()), "plan": plan, "max_tier": max_tier, "free": max_tier == 0,
+            "machines": [{k: m[k] for k in ("id", "exit_country", "entry_country", "city", "state", "load", "online")}
+                         | {"names": pack_names(m["names"]), "features": m["features"] & FEATURE_MASK,
+                            "score": None if m["score"] is None else round(m["score"], 2)}
+                         for m in machines]}
+
+
+def listing_json(listing):
+    return json.dumps(listing, separators=(",", ":"))
+
+
 def refresh_servers(s):
     account = s.call("GET", "/vpn/v2").get("VPN", {})
     max_tier = account.get("MaxTier", 0)
@@ -542,15 +574,10 @@ def refresh_servers(s):
         unchanged = False
     if not unchanged:
         write_private(INDEX, index)
-    listing = {"updated": int(time.time()), "plan": account.get("PlanTitle") or account.get("PlanName"),
-               "max_tier": max_tier, "free": max_tier == 0,
-               "machines": [{k: m[k] for k in ("id", "names", "exit_country", "entry_country", "city",
-                                               "state", "load", "score", "online", "tier")}
-                            | {f: bool(m["features"] & bit) for bit, f in FEATURE_BITS.items()}
-                            for m in machines]}
+    listing = make_listing(account.get("PlanTitle") or account.get("PlanName"), max_tier, machines)
     os.makedirs(RUN, mode=0o700, exist_ok=True)
     with open(SERVERS + ".tmp", "w") as f:
-        json.dump(listing, f, separators=(",", ":"))
+        f.write(listing_json(listing))
     os.replace(SERVERS + ".tmp", SERVERS)
     log(f"server list: {len(machines)} machines on the {listing['plan']} plan")
     return listing

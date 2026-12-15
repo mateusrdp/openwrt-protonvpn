@@ -4,9 +4,12 @@
 		"read": {
 			"file": {
 				"/usr/sbin/protonvpn status": [ "exec" ],
-				"/var/run/protonvpn/servers.json": [ "read" ],
 				"/usr/sbin/wgswitch status --json": [ "exec" ],
 				"/usr/sbin/wgswitch results --json": [ "exec" ]
+			},
+			"ubus": {
+				"luci.protonvpn": [ "servers" ],
+				"uci": [ "changes" ]
 			},
 			"uci": [ "protonvpn" ]
 		},

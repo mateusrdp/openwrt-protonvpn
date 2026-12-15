@@ -20,12 +20,41 @@
 
 const HELPER = '/usr/sbin/protonvpn';
 const WGSWITCH = '/usr/sbin/wgswitch';
-const SERVERS = '/var/run/protonvpn/servers.json';
 const PREFIX = 'protonvpn.';
+/* Proton's Features bits, as the helper keeps them */
+const SECURE_CORE = 1, TOR = 2, P2P = 4, IPV6 = 16;
 
 const callLogin = rpc.declare({ object: 'luci.protonvpn', method: 'login',
 	params: [ 'username', 'password', 'hv_token', 'hv_type' ] });
 const callTwofa = rpc.declare({ object: 'luci.protonvpn', method: 'twofa', params: [ 'code' ] });
+const callServers = rpc.declare({ object: 'luci.protonvpn', method: 'servers' });
+
+/* The server list, names unpacked ("AU#200 201" -> AU#200, AU#201). An error
+ * is shown on the page rather than leaving it waiting. */
+function loadServers() {
+	return callServers().then(function(r) {
+		if (r.missing) return null;
+		const listing = JSON.parse(r.data);
+		listing.machines.forEach(function(m) {
+			let prefix = null;
+			m.names = m.names.split(' ').map(function(n) {
+				if (prefix && /^[0-9]+$/.test(n)) return prefix + '#' + n;
+				const i = n.indexOf('#');
+				prefix = i >= 0 ? n.substr(0, i) : null;
+				return n;
+			});
+		});
+		return listing;
+	}).catch(function(e) { return { error: e.message || String(e) }; });
+}
+
+/* Save, and apply only if something changed: rpcd answers an empty apply
+ * with an error (ubus code 5). */
+function commit() {
+	return uci.save().then(function() { return uci.changes(); }).then(function(c) {
+		return (c && c.protonvpn && c.protonvpn.length) ? uci.apply() : null;
+	});
+}
 
 function exec(cmd, args) {
 	return fs.exec(cmd, args).then(function(res) {
@@ -42,9 +71,18 @@ function notifyError(err) {
 	ui.addNotification(null, E('p', {}, [ err.message || String(err) ]), 'danger');
 }
 
+/* Cached: the list asks for a country name per server on every redraw. */
+const countryNames = {};
+let regionNames = null;
 function countryName(code) {
-	try { return new Intl.DisplayNames([ navigator.language || 'en' ], { type: 'region' }).of(code); }
-	catch (e) { return code; }
+	if (!(code in countryNames)) {
+		try {
+			regionNames = regionNames || new Intl.DisplayNames([ navigator.language || 'en' ], { type: 'region' });
+			countryNames[code] = regionNames.of(code);
+		}
+		catch (e) { countryNames[code] = code; }
+	}
+	return countryNames[code];
 }
 
 function badge(text, title) {
@@ -60,7 +98,7 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			exec(HELPER, [ 'status' ]).catch(function(e) { return { error: e.message }; }),
-			L.resolveDefault(fs.read(SERVERS).then(JSON.parse), null),
+			loadServers(),
 			exec(WGSWITCH, [ 'status', '--json' ]).catch(function() { return {}; }),
 			exec(WGSWITCH, [ 'results', '--json' ]).catch(function() { return []; }),
 			uci.load('protonvpn')
@@ -223,7 +261,7 @@ return view.extend({
 
 	signedIn: function(username) {
 		uci.set('protonvpn', 'main', 'username', username);
-		return uci.save().then(function() { return uci.apply(); }).catch(function() {}).then(L.bind(function() {
+		return commit().catch(notifyError).then(L.bind(function() {
 			ui.addTimeLimitedNotification(null, E('p', {}, _('Signed in. Creating this router\'s WireGuard key and loading the servers…')), 5000, 'info');
 			return exec(HELPER, [ 'servers' ]).catch(notifyError)
 				.then(function() { return exec(HELPER, [ 'apply', '--bg' ]); })
@@ -290,7 +328,7 @@ return view.extend({
 					uci.set('protonvpn', 'main', 'moderate_nat', nat.checked ? '1' : '0');
 					uci.set('protonvpn', 'main', 'nat_pmp', pmp.checked ? '1' : '0');
 					uci.set('protonvpn', 'main', 'accelerator', acc.checked ? '1' : '0');
-					return uci.save().then(function() { return uci.apply(); })
+					return commit()
 						.then(L.bind(this.runJob, this, [ 'apply', '--bg' ], _('Applying the options…')))
 						.catch(notifyError);
 				}) }, _('Apply options')))
@@ -309,7 +347,7 @@ return view.extend({
 		const i = fav.indexOf(id);
 		if (i >= 0) fav.splice(i, 1); else fav.push(id);
 		uci.set('protonvpn', 'main', 'favourite', fav.length ? fav : null);
-		return uci.save().then(function() { return uci.apply(); })
+		return commit()
 			.then(L.bind(function() { dom.content(this.serversNode, this.renderServers()); }, this))
 			.catch(notifyError);
 	},
@@ -324,6 +362,9 @@ return view.extend({
 	renderServers: function() {
 		const self = this;
 		if (!this.status.signed_in) return '';
+		if (this.listing && this.listing.error)
+			return E('div', { 'class': 'cbi-section' }, [ E('h3', {}, _('Servers')),
+				E('div', { 'class': 'alert-message danger' }, _('Couldn\'t read the server list: %s').format(this.listing.error)) ]);
 		if (!this.listing || !this.listing.machines)
 			return E('div', { 'class': 'cbi-section' }, [ E('h3', {}, _('Servers')), E('em', {}, _('Loading the server list…')) ]);
 
@@ -361,8 +402,8 @@ return view.extend({
 				E('td', { 'class': 'td' }, E('button', { 'class': 'btn', 'title': star ? _('Unstar') : _('Star: tested by default and used for failover'),
 					'click': ui.createHandlerFn(self, 'toggleFavourite', m.id) }, star ? '★' : '☆')),
 				E('td', { 'class': 'td', 'title': m.names.join(', ') }, [ m.names[0] + extra,
-					m.secure_core ? badge(_('Secure Core via %s').format(m.entry_country), _('Enters in %s').format(countryName(m.entry_country))) : '',
-					m.ipv6 ? badge('IPv6') : '', m.p2p ? badge('P2P') : '', m.tor ? badge('Tor') : '',
+					m.features & SECURE_CORE ? badge(_('Secure Core via %s').format(m.entry_country), _('Enters in %s').format(countryName(m.entry_country))) : '',
+					m.features & IPV6 ? badge('IPv6') : '', m.features & P2P ? badge('P2P') : '', m.features & TOR ? badge('Tor') : '',
 					m.online ? '' : badge(_('offline')) ]),
 				E('td', { 'class': 'td' }, m.city + (m.state ? ', ' + m.state : '')),
 				E('td', { 'class': 'td' }, '%d%%'.format(m.load)),

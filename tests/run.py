@@ -358,9 +358,9 @@ listing = json.load(open(os.path.join(RUN, "servers.json")))
 ids = {m["id"]: m for m in listing["machines"]}
 check(set(ids) == {"CH-2", "IS-CH-1", "NL-FREE-7", "DE-5"}, "one entry per (entry IP, key)", sorted(ids))
 ch = ids.get("CH-2", {})
-check(ch.get("names") == ["CH#10", "CH#2"] and ch.get("load") == 40 and ch.get("score") == 1.2
-      and ch.get("p2p") and ch.get("ipv6"), "machine merges its logical servers", ch)
-check(ids.get("IS-CH-1", {}).get("secure_core") and ids["IS-CH-1"].get("entry_country") == "IS",
+check(ch.get("names") == "CH#10 2" and ch.get("load") == 40 and ch.get("score") == 1.2
+      and ch.get("features") == 4 | 16, "machine merges its logical servers (P2P, IPv6)", ch)
+check(ids.get("IS-CH-1", {}).get("features", 0) & 1 and ids["IS-CH-1"].get("entry_country") == "IS",
       "Secure Core keeps its entry country (same key as CH-2, different endpoint)")
 check(ids.get("DE-5", {}).get("online") is False, "offline machine marked")
 index = open(os.path.join(ETC, "servers.tsv")).read().splitlines()
@@ -498,6 +498,25 @@ check(rc == 1 and got.get("error", "").startswith("internal error: KeyError in c
       "result file says what failed", (got, raw))
 check("Traceback" not in raw, "no raw traceback", raw)
 no_secret_anywhere(PASSWORD, "the password")
+
+t("server list: a real-sized list fits one ubus message with room to grow")
+# Live numbers (doc/PROTON_API.md): 18,836 logical servers on 1,468 machines.
+# LuCI gets the file in one ubus reply, capped at 1 MiB; keep it under half.
+cities = ["Sydney", "Melbourne", "Los Angeles", "New York City", "Frankfurt am Main", "Sao Paulo"]
+logicals = []
+for i in range(18836):
+    mach, cc = i % 1468, ["AU", "US", "DE", "BR", "GB", "JP"][i % 1468 % 6]
+    logicals.append({"Name": f"{cc}-{['NSW', 'CA', 'FREE', 'TX'][i % 4]}#{1000 + i}", "EntryCountry": cc,
+                     "ExitCountry": cc, "City": cities[mach % 6], "State": "New South Wales", "Tier": 2,
+                     "Features": 31, "Status": 1, "Load": 99, "Score": 1.23456789,
+                     "Servers": [{"EntryIP": f"10.{mach // 250}.{mach % 250}.1", "X25519PublicKey": f"k{mach}"}]})
+check(pv.pack_names(["AU#200", "AU#201", "AU#262", "IS-CH#1", "US-FREE#7", "US-FREE#8"])
+      == "AU#200 201 262 IS-CH#1 US-FREE#7 8", "names packed")
+check(pv.pack_names(["X", "AU#1a", "AU#2"]) == "X AU#1a 2", "odd names kept whole")
+size = len(pv.listing_json(pv.make_listing("Proton VPN Plus", 2, pv.build_machines(logicals, 2))))
+check(size < 512 * 1024, f"list is {size // 1024} KiB (limit 1024)", size)
+if VERBOSE:
+    print(f"    real-sized server list: {size // 1024} KiB")
 
 t("client identity: every call presents the Linux client's version")
 check(all(c[3].get("x-pm-appversion", "").startswith("linux-vpn-gui@") for c in P.calls), "appversion header")

@@ -1,6 +1,6 @@
 'use strict';
 
-// rpcd plugin: Proton sign-in for luci-app-protonvpn.
+// rpcd plugin for luci-app-protonvpn: Proton sign-in, and the server list.
 //
 // The password (and the 2FA code) arrive in the ubus call's JSON and are
 // written straight to the helper's stdin. They never appear on a command
@@ -11,6 +11,7 @@ import { popen, readfile, unlink } from 'fs';
 
 const HELPER = '/usr/sbin/protonvpn';
 const RESULT = '/var/run/protonvpn/login-result.json';
+const SERVERS = '/var/run/protonvpn/servers.json';
 
 function shellquote(s) {
 	return "'" + replace(s, "'", "'\\''") + "'";
@@ -45,6 +46,15 @@ return {
 					args += ' --hv-token ' + shellquote(a.hv_token) + ' --hv-type ' + shellquote(a.hv_type ?? 'captcha');
 				}
 				return run(args, a.password ?? '');
+			}
+		},
+		// rpcd's file read refuses files of 256 KiB or more and a real list is
+		// bigger; one ubus reply carries up to 1 MiB. Sent as text, parsed by
+		// the page.
+		servers: {
+			call: function() {
+				const data = readfile(SERVERS);
+				return data == null ? { missing: true } : { data: data };
 			}
 		},
 		twofa: {
