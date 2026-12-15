@@ -436,7 +436,6 @@ return view.extend({
 			if (q && hay.indexOf(q) < 0) return;
 			(byCountry[m.exit_country] = byCountry[m.exit_country] || []).push(m);
 		});
-		const narrowed = !!(q || !anyCity);
 
 		/* City, then Proton's Score (lower is better, as its own app ranks
 		 * servers; none last), then lower load. */
@@ -483,7 +482,8 @@ return view.extend({
 			const list = byCountry[cc].sort(order);
 			const head = E('tr', { 'class': 'tr table-titles' }, [ '', _('Server'), _('City'), _('Load'), _('Score'), _('Handshake'), '' ]
 				.map(function(t) { return E('th', { 'class': 'th' }, t); }));
-			const det = E('details', { 'open': (self.open[cc] || narrowed) ? true : null }, [
+			/* collapsed unless opened by hand, filtered or not */
+			const det = E('details', { 'open': self.open[cc] ? true : null }, [
 				E('summary', { 'style': 'cursor:pointer;padding:.4em 0' }, [
 					E('strong', {}, countryName(cc)), ' ', E('small', {}, _('%d servers').format(list.length)), ' ',
 					E('button', { 'class': 'btn cbi-button', 'disabled': (busy || !ready) ? true : null,
