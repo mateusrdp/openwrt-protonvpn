@@ -10,16 +10,19 @@ PKG_LICENSE_FILES:=LICENSE
 
 include $(INCLUDE_DIR)/package.mk
 
+# Runtime dependencies only. In DEPENDS, the SDK would compile them all
+# from source (Python, and Rust for bcrypt and cryptography) just to
+# package two scripts; EXTRA_DEPENDS goes straight into the package's
+# metadata, and apk mode wants a version on each. Python is only for
+# Proton's login (bcrypt, 2048-bit SRP, Ed25519) and its API; connecting
+# is plain sh through wgswitch, which must have profile providers (0.2.0).
 define Package/protonvpn
   SECTION:=net
   CATEGORY:=Network
   SUBMENU:=VPN
   TITLE:=Proton VPN for wgswitch: account, certificate and server list
   URL:=https://github.com/mateusrdp/openwrt-protonvpn
-  # Python is only needed for Proton's login (bcrypt, 2048-bit SRP, Ed25519)
-  # and API calls; connecting is plain sh through wgswitch.
-  DEPENDS:=+wgswitch +python3-light +python3-urllib +python3-openssl \
-	+python3-bcrypt +python3-cryptography +gpgv2 +ca-certs
+  EXTRA_DEPENDS:=wgswitch (>=0.2.0), python3-light (>=3.11), python3-urllib (>=3.11), python3-openssl (>=3.11), python3-bcrypt (>=0), python3-cryptography (>=0), gpgv2 (>=0), ca-certs (>=0)
   PKGARCH:=all
 endef
 
