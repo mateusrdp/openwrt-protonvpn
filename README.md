@@ -128,9 +128,14 @@ answering, switch off whatever routes clients into the tunnel (what your
    press **Apply options**. Proton's servers apply options per key, so each
    change creates a new key, waits about 30 s for it to reach Proton's
    servers, reconnects, and revokes the old key.
-4. **Connect** to any server. The server list shows physical machines:
+4. **Choose your countries** in **Countries** (saved, option `country`;
+   none = all). Only those countries' servers, plus your starred ones, are
+   sent to the page; the router keeps the full list. Narrow it further by
+   **City**, and **Sort by** city or by latency (wgswitch's last handshake
+   test), then Score, then load.
+5. **Connect** to any server. The server list shows physical machines:
    servers sharing one machine are the same WireGuard endpoint.
-5. **Star** the servers you like. Starred servers are what wgswitch tests by
+6. **Star** the servers you like. Starred servers are what wgswitch tests by
    default and what its kill switch fails over to. Status, health checks and
    the kill switch settings are on **Network › VPN**.
 
@@ -139,6 +144,7 @@ The CLI does the same from a shell:
 ```
 protonvpn status                 account, certificate, options, server list
 protonvpn servers                refresh the server list
+protonvpn servers --cached       apply a new country selection without downloading
 protonvpn apply                  make the certificate match /etc/config/protonvpn
 protonvpn logout | reset         sign out | also revoke the key in your account
 wgswitch connect protonvpn.CH-2  connect to a server by its id

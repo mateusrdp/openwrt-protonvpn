@@ -55,7 +55,8 @@ KEY = os.path.join(ETC, "key.pem")              # Ed25519, registered with Proto
 WG_KEY = os.path.join(ETC, "wg.key")            # its X25519 half, read by the provider
 CERT = os.path.join(ETC, "cert.json")           # what Proton issued (no secrets)
 INDEX = os.path.join(ETC, "servers.tsv")        # id, entry IP, server key: what render needs
-SERVERS = os.path.join(RUN, "servers.json")     # full list for LuCI (loads change often: tmpfs)
+SERVERS = os.path.join(RUN, "servers.json")     # what LuCI shows: the selected countries (tmpfs)
+ALL = os.path.join(RUN, "all.json")             # every server, from the last download
 JOB = os.path.join(RUN, "job.json")
 LOCK = os.path.join(RUN, "lock")
 PROVIDER_PREFIX = "protonvpn."
@@ -128,6 +129,11 @@ def read_json(path, default=None):
 def uci_get(option, default=""):
     p = subprocess.run(["uci", "-q", "get", f"protonvpn.main.{option}"], capture_output=True, text=True)
     return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else default
+
+
+def uci_list(option):
+    """A uci list option (country codes, server ids: never contain spaces)."""
+    return uci_get(option).split()
 
 
 def wanted_features():
@@ -575,12 +581,26 @@ def refresh_servers(s):
     if not unchanged:
         write_private(INDEX, index)
     listing = make_listing(account.get("PlanTitle") or account.get("PlanName"), max_tier, machines)
-    os.makedirs(RUN, mode=0o700, exist_ok=True)
-    with open(SERVERS + ".tmp", "w") as f:
-        f.write(listing_json(listing))
-    os.replace(SERVERS + ".tmp", SERVERS)
+    write_private(ALL, listing_json(listing))
+    write_view(listing)
     log(f"server list: {len(machines)} machines on the {listing['plan']} plan")
     return listing
+
+
+def write_view(listing):
+    """The part of the list LuCI shows: the countries selected in uci
+    (protonvpn.main.country; none selected = all) plus starred servers
+    wherever they are, and a count per country for the country picker.
+    Rebuilt from all.json when the selection changes, without asking Proton."""
+    selected, starred = set(uci_list("country")), set(uci_list("favourite"))
+    countries = {}
+    for m in listing["machines"]:
+        countries[m["exit_country"]] = countries.get(m["exit_country"], 0) + 1
+    view = dict(listing, total=len(listing["machines"]), countries=countries, selected=sorted(selected),
+                machines=[m for m in listing["machines"]
+                          if not selected or m["exit_country"] in selected or m["id"] in starred])
+    write_private(SERVERS, listing_json(view))
+    return view
 
 
 # ---------------------------------------------------------------- certificate
@@ -694,6 +714,11 @@ def run_job(name, fn, background):
 
 
 def cmd_servers(args):
+    # --cached: the country selection changed; the last download has everything
+    if args.cached and os.path.exists(ALL):
+        view = write_view(read_json(ALL))
+        print(json.dumps({"ok": True, "shown": len(view["machines"]), "total": view["total"]}))
+        return
     run_job("servers", lambda progress: f"{len(refresh_servers(Session())['machines'])} machines",
             args.bg)
 
@@ -729,7 +754,8 @@ def cmd_status(_):
                         "features": cert.get("features"),
                         "matches_settings": bool(cert) and cert.get("features") == want},
         "settings_error": want_err,
-        "servers": {"updated": listing.get("updated"), "machines": len(listing.get("machines", []))},
+        "servers": {"updated": listing.get("updated"), "shown": len(listing.get("machines", [])),
+                    "machines": listing.get("total", len(listing.get("machines", [])))},
         "job": read_json(JOB),
     }))
 
@@ -751,6 +777,8 @@ def main():
     sub.add_parser("reset").set_defaults(f=cmd_reset)
     for name, fn in (("servers", cmd_servers), ("apply", cmd_apply)):
         sp = sub.add_parser(name); sp.add_argument("--bg", action="store_true"); sp.set_defaults(f=fn)
+        if name == "servers":
+            sp.add_argument("--cached", action="store_true")
     sub.add_parser("maintain").set_defaults(f=cmd_maintain)
     args = p.parse_args()
     if os.geteuid() != 0 and not os.environ.get("PROTONVPN_ETC"):

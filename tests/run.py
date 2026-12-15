@@ -499,6 +499,31 @@ check(rc == 1 and got.get("error", "").startswith("internal error: KeyError in c
 check("Traceback" not in raw, "no raw traceback", raw)
 no_secret_anywhere(PASSWORD, "the password")
 
+t("servers: country filter - selected countries plus starred servers, rebuilt without Proton")
+fresh(); helper("login", USER, stdin=PASSWORD + "\n")
+uci(country=["CH"], favourite=["NL-FREE-7"])
+rc, out, raw = helper("servers")
+view = json.load(open(os.path.join(RUN, "servers.json")))
+check(rc == 0 and sorted(m["id"] for m in view["machines"]) == ["CH-2", "IS-CH-1", "NL-FREE-7"],
+      "CH (Secure Core included) and the starred NL server", [m["id"] for m in view["machines"]])
+check(view["countries"] == {"CH": 2, "NL": 1, "DE": 1} and view["total"] == 4 and view["selected"] == ["CH"],
+      "every country counted for the picker", view.get("countries"))
+rc, out, raw = helper("status")
+check(out.get("servers", {}).get("machines") == 4 and out["servers"].get("shown") == 3, "status: total and shown", out)
+calls = len(P.calls)
+uci(country=["DE", "NL"])
+rc, out, raw = helper("servers", "--cached")
+view = json.load(open(os.path.join(RUN, "servers.json")))
+check(rc == 0 and out == {"ok": True, "shown": 2, "total": 4}
+      and sorted(m["id"] for m in view["machines"]) == ["DE-5", "NL-FREE-7"], "--cached applies a new selection", raw)
+check(len(P.calls) == calls, "--cached doesn't ask Proton")
+uci()
+helper("servers", "--cached")
+check(len(json.load(open(os.path.join(RUN, "servers.json")))["machines"]) == 4, "nothing selected: all countries")
+os.remove(os.path.join(RUN, "all.json"))
+rc, out, raw = helper("servers", "--cached")
+check(rc == 0 and len(P.calls) > calls, "--cached without a download fetches the list", raw)
+
 t("server list: a real-sized list fits one ubus message with room to grow")
 # Live numbers (doc/PROTON_API.md): 18,836 logical servers on 1,468 machines.
 # LuCI gets the file in one ubus reply, capped at 1 MiB; keep it under half.
