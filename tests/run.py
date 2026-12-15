@@ -460,6 +460,169 @@ check(not any(os.path.exists(os.path.join(ETC, f)) for f in ("key.pem", "wg.key"
 t("client identity: every call presents the Linux client's version")
 check(all(c[3].get("x-pm-appversion", "").startswith("linux-vpn-gui@") for c in P.calls), "appversion header")
 
+# ---------------------------------------------------------------- tools/protonvpn-trial.sh
+# Its own stand-ins for apk, wget, sysupgrade, wgswitch, protonvpn and the
+# diagnostics commands, all sharing one JSON "router".
+
+TRIAL = os.path.join(ROOT, "tools/protonvpn-trial.sh")
+TBIN, TDIR, TETC = (os.path.join(TMP, d) for d in ("tbin", "trial", "tetc"))
+ROUTER = os.path.join(TMP, "router.json")
+os.makedirs(TBIN)
+TSHIM = f"""#!/usr/bin/env python3
+import json, os, re, sys
+cmd, a = os.path.basename(sys.argv[0]), sys.argv[1:]
+d = json.load(open("{ROUTER}"))
+d["calls"].append([cmd] + a)
+pk = d["packages"]
+if cmd == "apk" and a[:2] == ["list", "--installed"]:
+    for n in (a[2:] or sorted(pk)):
+        if n in pk: print(f"{{n}}-{{pk[n]}} noarch {{{{{{n}}}}}} (GPL-2.0) [installed]")
+elif cmd == "apk" and a[0] == "del":
+    for n in a[1:]: pk.pop(n, None)
+elif cmd == "apk" and a[0] == "add":
+    for f in a[1:]:
+        if f.startswith("-"): continue
+        if not os.path.exists(f): sys.exit(1)
+        n, v = re.match(r"(.+?)-(\\d.*)\\.apk$", os.path.basename(f)).groups()
+        pk[n] = v
+elif cmd == "wget":
+    if d.get("offline"): sys.exit(4)
+    d["fetched"].append(a[-1]); open(a[a.index("-O") + 1], "w").write("apk")
+elif cmd == "sysupgrade":
+    open(a[-1], "w").write("backup")
+elif cmd == "wgswitch":
+    st = d["wgs"]
+    if a == ["status", "--json"]: print(json.dumps(st))
+    elif a[0] == "status": print(f"Profile: {{st['profile']}}")
+    elif a[0] == "disconnect": st.update(enabled=False)
+    elif a[0] == "connect": st.update(enabled=True, profile=a[1])
+elif cmd == "protonvpn" and a == ["status"]:
+    print(json.dumps({{"signed_in": True, "username": d["user"]}}))
+elif cmd == "logread":
+    print(f"daemon.info protonvpn: signed in to Proton as {{d['user']}}")  # early builds logged it
+    print(f'daemon.info x: "username": "{{d["user"]}}"')
+    print(f"daemon.info wgswitch: peer {{d['key']}} at 2001:db8:1234::42")
+elif cmd == "wg":
+    print(f"peer: {{d['key']}}")
+json.dump(d, open("{ROUTER}", "w"))
+"""
+for n in ("apk", "wget", "sysupgrade", "wgswitch", "protonvpn", "logread", "wg", "ip", "df"):
+    with open(os.path.join(TBIN, n), "w") as f:
+        f.write(TSHIM)
+    os.chmod(os.path.join(TBIN, n), 0o755)
+TENV = dict(os.environ, PATH=f"{TBIN}:{os.environ['PATH']}", TRIAL_DIR=TDIR, TRIAL_ETC=TETC,
+            TRIAL_RELEASES="https://example.invalid/releases")
+TKEY = wgkey()
+
+
+def router(**over):
+    shutil.rmtree(TDIR, ignore_errors=True)
+    shutil.rmtree(TETC, ignore_errors=True)
+    os.makedirs(os.path.join(TETC, "protonvpn"))
+    d = {"packages": {"wgswitch": "0.1.4-r1", "luci-app-wgswitch": "0.1.4-r1"},
+         "wgs": {"enabled": True, "profile": "AU-45"}, "calls": [], "fetched": [],
+         "user": "someone@example.com", "key": TKEY}
+    d.update(over)
+    json.dump(d, open(ROUTER, "w"))
+
+
+def rstate():
+    return json.load(open(ROUTER))
+
+
+def trial(*args):
+    p = subprocess.run(["sh", TRIAL, *args], capture_output=True, text=True, env=TENV, timeout=30)
+    return p.returncode, p.stdout + p.stderr
+
+
+def calls(*cmds):
+    return [c for c in rstate()["calls"] if c[0] in cmds and c[1:] != ["status", "--json"]
+            and c[1:3] != ["list", "--installed"]]
+
+
+def try_proton(d):
+    # what installing protonvpn and connecting to a Proton server does
+    d["packages"].update({"wgswitch": "0.2.0-r1", "luci-app-wgswitch": "0.2.0-r1",
+                          "protonvpn": "0.1.0-r1", "luci-app-protonvpn": "0.1.0-r1", "python3-light": "3.12"})
+    d["wgs"] = {"enabled": True, "profile": "protonvpn.CH-1"}
+    d["calls"] = []
+    json.dump(d, open(ROUTER, "w"))
+
+
+t("trial save: state, the installed wgswitch packages and a full backup")
+router()
+rc, out = trial("save")
+check(rc == 0, "save ok", out)
+state = open(os.path.join(TDIR, "state")).read()
+check("wgswitch=0.1.4-r1\n" in state and "luci=0.1.4-r1\n" in state and "enabled=true\n" in state
+      and "profile=AU-45\n" in state, "state recorded", state)
+check(rstate()["fetched"] == ["https://example.invalid/releases/v0.1.4/wgswitch-0.1.4-r1.apk",
+                              "https://example.invalid/releases/v0.1.4/luci-app-wgswitch-0.1.4-r1.apk"],
+      "packages from the version's release", rstate()["fetched"])
+check(os.path.exists(os.path.join(TDIR, "backup.tar.gz")), "full config backup")
+check(stat.S_IMODE(os.stat(TDIR).st_mode) == 0o700, "trial dir is 0700")
+rc, out = trial("save")
+check(rc == 1 and "already saved" in out, "a second save doesn't overwrite the state to go back to", out)
+router(packages={"wgswitch": "0.2.0-r1", "protonvpn": "0.1.0-r1"})
+rc, out = trial("save")
+check(rc == 1 and "already installed" in out, "refuses once protonvpn is installed", out)
+router(offline=True)
+rc, out = trial("save")
+check(rc == 1 and not os.path.exists(os.path.join(TDIR, "state")), "no state without the packages", out)
+
+t("trial undo: off Proton first, protonvpn removed, wgswitch and profile restored, offline")
+router()
+trial("save")
+d = rstate(); try_proton(d); d["offline"] = True; json.dump(d, open(ROUTER, "w"))
+rc, out = trial("undo")
+check(rc == 0, "undo ok", out)
+seq = calls("wgswitch", "apk", "protonvpn")
+check([c[:2] for c in seq if c[1] != "status" and c[1] != "list"]
+      == [["wgswitch", "disconnect"], ["apk", "del"], ["apk", "add"], ["wgswitch", "connect"]],
+      "disconnect, remove, reinstall, reconnect - in that order", seq)
+r = rstate()
+check(r["packages"] == {"wgswitch": "0.1.4-r1", "luci-app-wgswitch": "0.1.4-r1", "python3-light": "3.12"},
+      "protonvpn removed, wgswitch back to 0.1.4", r["packages"])
+check(r["wgs"] == {"enabled": True, "profile": "AU-45"}, "back on the saved profile", r["wgs"])
+check(os.path.isdir(os.path.join(TETC, "protonvpn")), "sign-in kept, so a retry issues no certificate")
+check(any(f.startswith("report-") for f in os.listdir(TDIR)), "a report is written before anything changes")
+
+t("trial undo: VPN was off before, so it stays off")
+router(wgs={"enabled": False, "profile": ""})
+trial("save")
+try_proton(rstate())
+rc, out = trial("undo")
+acts = [c[1] for c in calls("wgswitch") if c[1] not in ("status", "list")]
+check(rc == 0 and rstate()["wgs"]["enabled"] is False and acts == ["disconnect"], "disconnected, no connect", acts)
+
+t("trial undo without save: still gets off Proton and removes it")
+router()
+try_proton(rstate())
+rc, out = trial("undo")
+r = rstate()
+check(rc == 0 and r["wgs"]["enabled"] is False and "protonvpn" not in r["packages"]
+      and r["packages"]["wgswitch"] == "0.2.0-r1", "disconnected and removed, wgswitch untouched", out)
+
+t("trial undo --purge: signs out before removing, deletes the state")
+router()
+trial("save")
+try_proton(rstate())
+rc, out = trial("undo", "--purge")
+seq = [c[:2] for c in calls("protonvpn", "apk")]
+check(rc == 0 and seq.index(["protonvpn", "reset"]) < seq.index(["apk", "del"]), "reset before apk del", seq)
+check(not os.path.exists(os.path.join(TETC, "protonvpn")), "state dir removed")
+
+t("trial report: no key, username or global IPv6")
+router()
+try_proton(rstate())
+rc, out = trial("report")
+rep = [os.path.join(TDIR, f) for f in os.listdir(TDIR) if f.startswith("report-")][0]
+text = open(rep).read()
+check(rc == 0 and "== wgswitch status" in text and "== log" in text, "report written", text)
+check(TKEY not in text and "someone@example.com" not in text
+      and '"username": "<user>"' in text and "2001:db8" not in text, "redacted", text)
+check(stat.S_IMODE(os.stat(rep).st_mode) == 0o600, "report is 0600")
+
 server.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\npassed: {PASS}  failed: {FAIL}")

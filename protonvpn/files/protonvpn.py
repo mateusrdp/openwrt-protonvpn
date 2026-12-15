@@ -398,7 +398,8 @@ def cmd_login(args):
                 s.clear()
                 raise Error("this account only has security-key 2FA; add an authenticator app to sign in here")
             return result({"need": "2fa"}, args.result)
-        log(f"signed in to Proton as {args.username}")
+        # no username: syslog is often shared when asking for help
+        log("signed in to Proton")
         result({"ok": True}, args.result)
 
 
@@ -414,7 +415,7 @@ def cmd_2fa(args):
             raise Error("that 2FA code wasn't accepted")
         s.scopes = r.get("Scopes", s.scopes)
         s.save()
-        log(f"signed in to Proton as {s.username}")
+        log("signed in to Proton")
         result({"ok": True}, args.result)
 
 

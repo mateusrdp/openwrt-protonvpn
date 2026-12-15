@@ -71,7 +71,30 @@ apk add protonvpn luci-app-protonvpn
 `apk add --allow-untrusted ./protonvpn-*.apk ./luci-app-protonvpn-*.apk`.
 wgswitch must be installed first in that case.
 
-Then open **LuCI > Network > VPN > Proton VPN** and sign in.
+Then open **LuCI > Network > Proton VPN** and sign in.
+
+### Trying it on a router you rely on
+
+`tools/protonvpn-trial.sh` gives you a way back. It is a standalone script,
+not part of a package, so it works before protonvpn is installed and after
+it is removed. Copy it to the router first:
+
+```sh
+sh protonvpn-trial.sh save      # before installing: wgswitch's version and profile,
+                                #   its .apk files, a full config backup (sysupgrade -b)
+sh protonvpn-trial.sh undo      # off the Proton profile, protonvpn removed, wgswitch
+                                #   back to the saved version and profile; needs no internet
+sh protonvpn-trial.sh report    # diagnostics to share; keys, username and global IPv6 removed
+```
+
+`undo` disconnects first, so traffic goes out directly before anything else
+changes, and writes a report before it starts. It keeps `/etc/protonvpn`
+(sign-in and key), so trying again issues no new certificate;
+`undo --purge` signs out and deletes it. The state lives in
+`/mnt/data/protonvpn-trial` if `/mnt/data` exists, otherwise
+`/root/protonvpn-trial` (`TRIAL_DIR` overrides). If `wgswitch` itself stops
+answering, switch off whatever routes clients into the tunnel (what your
+`hook` does on disconnect) to get them online again.
 
 ## Your Proton password
 

@@ -42,7 +42,7 @@ work (connect, tests, health, kill switch, hook).
 
 ```sh
 sh scripts/check-secrets.sh --all
-shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit protonvpn/files/provider.sh
+shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit protonvpn/files/provider.sh tools/protonvpn-trial.sh
 python3 -I -m py_compile probe/*.py protonvpn/files/protonvpn.py tests/run.py
 python3 -I probe/selftest.py <python-proton-core checkout>   # SRP + key derivation, both implementations
 python3 -I tests/run.py <python-proton-core checkout>        # router side against a fake Proton API
@@ -64,6 +64,7 @@ protonvpn/files/provider.sh      wgswitch profile provider (sh; renders configs,
 protonvpn/files/protonvpn.{config,init,keep}   uci defaults, boot upkeep, sysupgrade keep list
 luci-app-protonvpn/          LuCI page (view/protonvpn/main.js), rpcd ucode plugin for sign-in, ACL, menu
 tests/run.py                 offline tests: fake Proton API (real SRP), uci/wgswitch stand-ins
+tools/protonvpn-trial.sh     save/undo/report for trying protonvpn safely (not packaged)
 scripts/check-secrets.sh     secret guard
 setup-repo.sh                creates/configures the GitHub repo (already run; re-runnable)
 .github/workflows/ci.yml     checks + build (develop, pull requests)

@@ -44,7 +44,7 @@ jobs:
             libjson-c-dev cmake
 
       - name: shellcheck
-        run: shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit protonvpn/files/provider.sh
+        run: shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit protonvpn/files/provider.sh tools/protonvpn-trial.sh
 
       - name: JSON, Python and JavaScript syntax
         run: |
