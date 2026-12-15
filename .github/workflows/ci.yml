@@ -37,8 +37,10 @@ jobs:
 
       - name: Tools
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q shellcheck jq gpgv python3-pip
-          pip install --break-system-packages -q bcrypt cryptography pynacl
+          # System packages, not pip: the probe runs with python3 -I, which
+          # ignores the user site-packages where a non-root pip installs.
+          sudo apt-get update -q
+          sudo apt-get install -y -q shellcheck jq gpgv python3-bcrypt python3-cryptography python3-nacl
 
       - name: shellcheck
         run: shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit
