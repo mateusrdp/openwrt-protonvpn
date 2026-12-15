@@ -41,7 +41,7 @@ jobs:
           # ignores the user site-packages where a non-root pip installs.
           sudo apt-get update -q
           sudo apt-get install -y -q shellcheck jq gpgv python3-bcrypt python3-cryptography python3-nacl \
-            libjson-c-dev cmake
+            libjson-c-dev cmake busybox
 
       - name: shellcheck
         run: shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit protonvpn/files/provider.sh tools/protonvpn-trial.sh
@@ -71,7 +71,10 @@ jobs:
           python3 -I probe/selftest.py /tmp/proton-core
 
       - name: Router helper and wgswitch provider (offline, fake Proton API)
-        run: python3 -I tests/run.py /tmp/proton-core -v
+        run: |
+          python3 -I tests/run.py /tmp/proton-core -v
+          # protonvpn-trial.sh again, under the router's shell
+          TRIAL_SH="busybox ash" python3 -I tests/run.py /tmp/proton-core -v
 
   build:
     needs: checks

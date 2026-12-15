@@ -77,15 +77,24 @@ Then open **LuCI > Network > Proton VPN** and sign in.
 
 `tools/protonvpn-trial.sh` gives you a way back. It is a standalone script,
 not part of a package, so it works before protonvpn is installed and after
-it is removed. Copy it to the router first:
+it is removed. Get it onto the router first:
 
 ```sh
-sh protonvpn-trial.sh save      # before installing: wgswitch's version and profile,
-                                #   its .apk files, a full config backup (sysupgrade -b)
+wget -O protonvpn-trial.sh https://raw.githubusercontent.com/mateusrdp/openwrt-protonvpn/develop/tools/protonvpn-trial.sh
+
+sh protonvpn-trial.sh install   # save, add the feeds if missing, upgrade wgswitch, install protonvpn
 sh protonvpn-trial.sh undo      # off the Proton profile, protonvpn removed, wgswitch
                                 #   back to the saved version and profile; needs no internet
 sh protonvpn-trial.sh report    # diagnostics to share; keys, username and global IPv6 removed
 ```
+
+`install` saves first (`save` does just that): wgswitch's version and
+profile, its `.apk` files from its GitHub release, and a full config backup
+(`sysupgrade -b`). It then installs any `.apk` files in the script's folder
+(or the folder you name) and gets the rest from the feeds, so before a
+release you can drop CI's `feed` artifact next to it. `install --offline`
+downloads nothing: every package has to be in that folder (including the
+installed wgswitch version, for `undo`) or already on the router.
 
 `undo` disconnects first, so traffic goes out directly before anything else
 changes, and writes a report before it starts. It keeps `/etc/protonvpn`

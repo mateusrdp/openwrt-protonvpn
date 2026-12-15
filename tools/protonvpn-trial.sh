@@ -1,15 +1,23 @@
 #!/bin/sh
 # protonvpn-trial: try protonvpn on the router you rely on, with a way back.
 #
-#   sh protonvpn-trial.sh save      before installing anything
-#   sh protonvpn-trial.sh undo      put the router back (works offline)
-#   sh protonvpn-trial.sh undo --purge   also sign out and delete the Proton key
+#   sh protonvpn-trial.sh install [--offline] [DIR]   save, then install
+#   sh protonvpn-trial.sh save [--force] [--offline [DIR]]   just save
+#   sh protonvpn-trial.sh undo [--purge]   put the router back (works offline)
 #   sh protonvpn-trial.sh report    diagnostics to share (keys and username removed)
 #
+# install uses the .apk files in DIR (default: this script's folder) and
+# downloads the rest: the wgswitch/protonvpn feeds are added if missing,
+# wgswitch is upgraded. --offline downloads nothing: every package must be in
+# DIR or installed already, and save then takes the current wgswitch .apk
+# files from DIR (without them, undo can't put wgswitch back).
+# undo --purge also signs out and deletes the Proton key.
+#
 # Not part of a package on purpose: it must exist before protonvpn is
-# installed and keep working after it is removed. Keep it next to its saved
-# state (default /mnt/data/protonvpn-trial if /mnt/data exists, else
-# /root/protonvpn-trial; override with TRIAL_DIR).
+# installed and keep working after it is removed. Saved state goes to
+# /mnt/data/protonvpn-trial if /mnt/data exists, else /root/protonvpn-trial
+# (TRIAL_DIR overrides).
+# Get it: wget -O protonvpn-trial.sh https://raw.githubusercontent.com/mateusrdp/openwrt-protonvpn/develop/tools/protonvpn-trial.sh
 set -u
 umask 077
 
@@ -19,6 +27,8 @@ if [ -z "$DIR" ]; then
 fi
 ETCD="${TRIAL_ETC:-/etc}"
 RELEASES="${TRIAL_RELEASES:-https://github.com/mateusrdp/openwrt-wgswitch/releases/download}"
+PAGES="${TRIAL_PAGES:-https://mateusrdp.github.io}"
+NEED_KB=30000   # protonvpn plus Python and its crypto modules, with some margin
 
 say() { echo "trial: $*"; }
 die() { echo "trial: $*" >&2; exit 1; }
@@ -35,6 +45,22 @@ wgs_field() {
 
 state_get() { sed -n "s/^$1=//p" "$DIR/state" 2>/dev/null; }
 
+# newest .apk in $1 for package $2 (empty if none)
+local_apk() {
+    for _la in "$1/$2"-[0-9]*.apk; do [ -e "$_la" ] && echo "$_la"; done | tail -n 1
+}
+
+# add_feed <name>: the project's signed apk feed, unless already configured
+add_feed() {
+    _fu="$PAGES/openwrt-$1"
+    grep -qs "$_fu/packages.adb" "$ETCD/apk/repositories" "$ETCD"/apk/repositories.d/*.list && return 0
+    mkdir -p "$ETCD/apk/keys" "$ETCD/apk/repositories.d"
+    wget -q -O "$ETCD/apk/keys/$1.pem.tmp" "$_fu/$1.pem" || { rm -f "$ETCD/apk/keys/$1.pem.tmp"; return 1; }
+    mv "$ETCD/apk/keys/$1.pem.tmp" "$ETCD/apk/keys/$1.pem"
+    echo "$_fu/packages.adb" > "$ETCD/apk/repositories.d/$1.list"
+    say "added the $1 feed"
+}
+
 # WireGuard keys, the Proton username and global IPv6 addresses never leave
 # the router in a report
 redact() {
@@ -45,7 +71,11 @@ redact() {
 }
 
 cmd_save() {
-    _force=0; [ "${1:-}" = "--force" ] && _force=1
+    _force=0; _off=0; _src=
+    for _a in "$@"; do
+        case "$_a" in --force) _force=1 ;; --offline) _off=1 ;; *) _src=$_a ;; esac
+    done
+    _src=${_src:-$(dirname "$0")}
     if [ "$_force" = 0 ]; then
         [ ! -f "$DIR/state" ] || die "already saved in $DIR on $(state_get saved); 'save --force' replaces it"
         # once protonvpn is in, the current state is no longer the one to go back to
@@ -57,13 +87,18 @@ cmd_save() {
     chmod 700 "$DIR"
     rm -f "$DIR"/apk/*.apk
     # the feed only serves the newest version, so the installed one comes
-    # from its GitHub release; undo then needs no internet
+    # from its GitHub release (or DIR with --offline); undo then needs no internet
     for _p in "wgswitch $_v" "luci-app-wgswitch $_lv"; do
         # shellcheck disable=SC2086 # name and version, split on purpose
         set -- $_p
         [ $# = 2 ] || continue
-        wget -q -O "$DIR/apk/$1-$2.apk" "$RELEASES/v${2%-r*}/$1-$2.apk" \
-            || { rm -f "$DIR/apk/$1-$2.apk"; die "cannot download $1 $2 from $RELEASES/v${2%-r*}"; }
+        if [ "$_off" = 1 ]; then
+            cp "$_src/$1-$2.apk" "$DIR/apk/" 2>/dev/null \
+                || say "warning: no $1-$2.apk in $_src, so undo can't put $1 back to $2"
+        else
+            wget -q -O "$DIR/apk/$1-$2.apk" "$RELEASES/v${2%-r*}/$1-$2.apk" \
+                || { rm -f "$DIR/apk/$1-$2.apk"; die "cannot download $1 $2 from $RELEASES/v${2%-r*} ('--offline' skips it)"; }
+        fi
     done
     sysupgrade -b "$DIR/backup.tar.gz" >/dev/null 2>&1 || say "warning: no full config backup (sysupgrade -b failed)"
     {
@@ -77,6 +112,55 @@ cmd_save() {
     say "undo with: sh $0 undo"
     [ -f "$DIR/backup.tar.gz" ] && say "last resort, restores every config file: sysupgrade -r $DIR/backup.tar.gz && reboot (the backup holds keys; don't share it)"
     return 0
+}
+
+cmd_install() {
+    _io=0; [ "${1:-}" = "--offline" ] && { _io=1; shift; }
+    _is="${1:-$(dirname "$0")}"
+    [ -d "$_is" ] || die "no such directory: $_is"
+    _free=$(df -Pk / 2>/dev/null | awk 'NR == 2 { print $4 }')
+    [ "${_free:-0}" -ge "$NEED_KB" ] || die "only ${_free:-?} KB free on /; protonvpn and Python need about $((NEED_KB / 1000)) MB"
+    _wa=$(local_apk "$_is" wgswitch); _wl=$(local_apk "$_is" luci-app-wgswitch)
+    _pa=$(local_apk "$_is" protonvpn); _pl=$(local_apk "$_is" luci-app-protonvpn)
+
+    if [ -f "$DIR/state" ]; then
+        say "going back to the state saved on $(state_get saved)"
+    elif [ "$_io" = 1 ]; then
+        cmd_save --offline "$_is"
+    else
+        cmd_save
+    fi
+
+    # feeds and indexes first: a failure here leaves everything as it was
+    if [ "$_io" = 0 ]; then
+        add_feed wgswitch || die "cannot add the wgswitch feed ('--offline' installs from $_is only)"
+        if [ -z "$_pa" ]; then
+            add_feed protonvpn || die "protonvpn isn't on its feed yet: put protonvpn-*.apk and luci-app-protonvpn-*.apk (CI's \"feed\" artifact) in $_is"
+        fi
+        apk update || die "apk update failed"
+    elif [ -z "$_pa" ]; then
+        die "--offline needs protonvpn-*.apk in $_is"
+    fi
+
+    # wgswitch (protonvpn needs >= 0.2.0): its .apk files here, else the feed
+    if [ -n "$_wa" ]; then
+        say "installing $(basename "$_wa")${_wl:+ and $(basename "$_wl")}"
+        apk add --allow-untrusted "$_wa" ${_wl:+"$_wl"} || die "wgswitch install failed; nothing else changed"
+    elif [ "$_io" = 0 ]; then
+        set -- wgswitch
+        [ -z "$(pkg_version luci-app-wgswitch)" ] || set -- "$@" luci-app-wgswitch
+        say "upgrading $* from the feed"
+        apk upgrade "$@" || die "wgswitch upgrade failed; nothing else changed"
+    fi
+
+    if [ -n "$_pa" ]; then
+        say "installing $(basename "$_pa")${_pl:+ and $(basename "$_pl")}"
+        apk add --allow-untrusted "$_pa" ${_pl:+"$_pl"} || die "protonvpn install failed; 'sh $0 undo' goes back"
+    else
+        say "installing protonvpn and luci-app-protonvpn from the feed"
+        apk add protonvpn luci-app-protonvpn || die "protonvpn install failed; 'sh $0 undo' goes back"
+    fi
+    say "installed. Sign in on LuCI > Network > Proton VPN. Going back: sh $0 undo"
 }
 
 cmd_report() {
@@ -132,11 +216,16 @@ cmd_undo() {
     # 3. wgswitch back to the saved version, from the packages saved with it
     _pinned=0
     if [ -n "$_sv" ] && [ "$(pkg_version wgswitch)" != "$_sv" ]; then
-        say "putting wgswitch back to $_sv"
-        set -- "$DIR/apk/wgswitch-$_sv.apk"
-        [ -z "$_sl" ] || set -- "$@" "$DIR/apk/luci-app-wgswitch-$_sl.apk"
-        apk add --allow-untrusted "$@" || die "could not reinstall wgswitch $_sv; the VPN is off and traffic goes out directly"
-        _pinned=1
+        # whatever save managed to keep (--offline may have missed some)
+        set --
+        for _f in "$DIR/apk/wgswitch-$_sv.apk" ${_sl:+"$DIR/apk/luci-app-wgswitch-$_sl.apk"}; do
+            if [ -f "$_f" ]; then set -- "$@" "$_f"; else say "warning: $(basename "$_f") wasn't saved, so it stays as it is"; fi
+        done
+        if [ $# -gt 0 ]; then
+            say "putting wgswitch back to $_sv"
+            apk add --allow-untrusted "$@" || die "could not reinstall wgswitch $_sv; the VPN is off and traffic goes out directly"
+            _pinned=1
+        fi
     fi
 
     # 4. back on the saved profile, unless it was a Proton one or the VPN was off
@@ -159,8 +248,9 @@ cmd_undo() {
 
 _cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$_cmd" in
+    install) cmd_install "$@" ;;
     save) cmd_save "$@" ;;
     undo) cmd_undo "$@" ;;
     report) cmd_report ;;
-    *) sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,24s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

@@ -482,11 +482,20 @@ elif cmd == "apk" and a[0] == "del":
 elif cmd == "apk" and a[0] == "add":
     for f in a[1:]:
         if f.startswith("-"): continue
-        if not os.path.exists(f): sys.exit(1)
-        n, v = re.match(r"(.+?)-(\\d.*)\\.apk$", os.path.basename(f)).groups()
+        if f.endswith(".apk"):
+            if not os.path.exists(f): sys.exit(1)
+            n, v = re.match(r"(.+?)-(\\d.*)\\.apk$", os.path.basename(f)).groups()
+        elif f in d["feed"]: n, v = f, d["feed"][f]
+        else: sys.exit(1)
         pk[n] = v
+elif cmd == "apk" and a[0] == "upgrade":
+    for n in a[1:]:
+        if n in pk and n in d["feed"]: pk[n] = d["feed"][n]
+elif cmd == "df":
+    print("Filesystem 1024-blocks Used Available Capacity Mounted on")
+    print(f"/dev/root 999999 0 {{d['free']}} 0% /")
 elif cmd == "wget":
-    if d.get("offline"): sys.exit(4)
+    if d.get("offline") or ("openwrt-protonvpn/" in a[-1] and not d["released"]): sys.exit(8)
     d["fetched"].append(a[-1]); open(a[a.index("-O") + 1], "w").write("apk")
 elif cmd == "sysupgrade":
     open(a[-1], "w").write("backup")
@@ -511,15 +520,21 @@ for n in ("apk", "wget", "sysupgrade", "wgswitch", "protonvpn", "logread", "wg",
         f.write(TSHIM)
     os.chmod(os.path.join(TBIN, n), 0o755)
 TENV = dict(os.environ, PATH=f"{TBIN}:{os.environ['PATH']}", TRIAL_DIR=TDIR, TRIAL_ETC=TETC,
-            TRIAL_RELEASES="https://example.invalid/releases")
+            TRIAL_RELEASES="https://example.invalid/releases", TRIAL_PAGES="https://pages.invalid")
+TSRC = os.path.join(TMP, "src")
 TKEY = wgkey()
 
 
 def router(**over):
     shutil.rmtree(TDIR, ignore_errors=True)
     shutil.rmtree(TETC, ignore_errors=True)
+    shutil.rmtree(TSRC, ignore_errors=True)
     os.makedirs(os.path.join(TETC, "protonvpn"))
+    os.makedirs(TSRC)
     d = {"packages": {"wgswitch": "0.1.4-r1", "luci-app-wgswitch": "0.1.4-r1"},
+         "feed": {"wgswitch": "0.2.0-r1", "luci-app-wgswitch": "0.2.0-r1",
+                  "protonvpn": "0.1.0-r1", "luci-app-protonvpn": "0.1.0-r1"},
+         "free": 80000, "released": False,
          "wgs": {"enabled": True, "profile": "AU-45"}, "calls": [], "fetched": [],
          "user": "someone@example.com", "key": TKEY}
     d.update(over)
@@ -531,7 +546,9 @@ def rstate():
 
 
 def trial(*args):
-    p = subprocess.run(["sh", TRIAL, *args], capture_output=True, text=True, env=TENV, timeout=30)
+    # TRIAL_SH="busybox ash" runs it the way the router does
+    p = subprocess.run([*os.environ.get("TRIAL_SH", "sh").split(), TRIAL, *args], capture_output=True, text=True,
+                       env=TENV, timeout=30)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -622,6 +639,79 @@ check(rc == 0 and "== wgswitch status" in text and "== log" in text, "report wri
 check(TKEY not in text and "someone@example.com" not in text
       and '"username": "<user>"' in text and "2001:db8" not in text, "redacted", text)
 check(stat.S_IMODE(os.stat(rep).st_mode) == 0o600, "report is 0600")
+
+def src_apks(*names):
+    for n in names:
+        open(os.path.join(TSRC, n), "w").write("apk")
+
+
+def trial_feeds():
+    d = os.path.join(TETC, "apk/repositories.d")
+    return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+
+t("trial install: saves first, wgswitch from the feed, protonvpn from the .apk files here")
+router()
+src_apks("protonvpn-0.1.0-r1.apk", "luci-app-protonvpn-0.1.0-r1.apk")
+rc, out = trial("install", TSRC)
+r = rstate()
+check(rc == 0 and os.path.exists(os.path.join(TDIR, "state")), "saved", out)
+check("wgswitch=0.1.4-r1" in open(os.path.join(TDIR, "state")).read(), "the state from before the upgrade")
+check(trial_feeds() == ["wgswitch.list"], "only the wgswitch feed added", trial_feeds())
+check(open(os.path.join(TETC, "apk/repositories.d/wgswitch.list")).read().strip()
+      == "https://pages.invalid/openwrt-wgswitch/packages.adb", "feed address")
+check(r["packages"].get("wgswitch") == "0.2.0-r1" and r["packages"].get("protonvpn") == "0.1.0-r1"
+      and r["packages"].get("luci-app-protonvpn") == "0.1.0-r1", "installed", r["packages"])
+seq = [c[1] for c in calls("apk")]
+check(seq == ["update", "upgrade", "add"], "update, upgrade wgswitch, add protonvpn", seq)
+rc, out = trial("undo")
+check(rstate()["packages"] == {"wgswitch": "0.1.4-r1", "luci-app-wgswitch": "0.1.4-r1"}, "undo after install",
+      rstate()["packages"])
+
+t("trial install: protonvpn not released and no .apk here - stops before changing anything")
+router()
+rc, out = trial("install", TSRC)
+r = rstate()
+check(rc == 1 and "feed\" artifact" in out, "explains where to get the packages", out)
+check(r["packages"] == {"wgswitch": "0.1.4-r1", "luci-app-wgswitch": "0.1.4-r1"}
+      and not [c for c in calls("apk") if c[1] != "list"], "no package changed", r["calls"])
+
+t("trial install: everything from the feeds once released")
+router(released=True)
+rc, out = trial("install", TSRC)
+r = rstate()
+check(rc == 0 and trial_feeds() == ["protonvpn.list", "wgswitch.list"]
+      and r["packages"].get("protonvpn") == "0.1.0-r1" and r["packages"].get("wgswitch") == "0.2.0-r1",
+      "both feeds, both packages", out)
+check(os.path.exists(os.path.join(TETC, "apk/keys/protonvpn.pem")), "feed key installed")
+rc, out = trial("install", TSRC)
+check(trial_feeds() == ["protonvpn.list", "wgswitch.list"], "feeds not added twice")
+
+t("trial install --offline: nothing downloaded, packages from here only")
+router()
+src_apks("wgswitch-0.1.4-r1.apk", "wgswitch-0.2.0-r1.apk", "luci-app-wgswitch-0.2.0-r1.apk",
+         "protonvpn-0.1.0-r1.apk", "luci-app-protonvpn-0.1.0-r1.apk")
+rc, out = trial("install", "--offline", TSRC)
+r = rstate()
+check(rc == 0 and not r["fetched"] and not [c for c in calls("apk") if c[1] in ("update", "upgrade")]
+      and not trial_feeds(), "no download, no feed, no apk update", r["calls"])
+check(r["packages"] == {"wgswitch": "0.2.0-r1", "luci-app-wgswitch": "0.2.0-r1",
+                        "protonvpn": "0.1.0-r1", "luci-app-protonvpn": "0.1.0-r1"}, "newest .apk per package",
+      r["packages"])
+check(os.path.exists(os.path.join(TDIR, "apk/wgswitch-0.1.4-r1.apk")) and "luci-app-wgswitch-0.1.4-r1" in out,
+      "saved the old wgswitch from here, warned about the missing LuCI one", out)
+rc, out = trial("undo")
+check(rstate()["packages"].get("wgswitch") == "0.1.4-r1", "undo puts wgswitch back", out)
+router()
+rc, out = trial("install", "--offline", TSRC)
+check(rc == 1 and "needs protonvpn-" in out, "--offline without protonvpn .apk refused", out)
+
+t("trial install: not enough space - stops before saving or changing anything")
+router(free=1000)
+src_apks("protonvpn-0.1.0-r1.apk")
+rc, out = trial("install", TSRC)
+check(rc == 1 and "KB free" in out and not os.path.exists(os.path.join(TDIR, "state"))
+      and not rstate()["fetched"], "refused up front", out)
 
 server.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)
