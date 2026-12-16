@@ -358,7 +358,8 @@ listing = json.load(open(os.path.join(RUN, "servers.json")))
 ids = {m["id"]: m for m in listing["machines"]}
 check(set(ids) == {"CH-2", "IS-CH-1", "NL-FREE-7", "DE-5"}, "one entry per (entry IP, key)", sorted(ids))
 ch = ids.get("CH-2", {})
-check(ch.get("names") == "CH#10 2" and ch.get("load") == 40 and ch.get("score") == 1.2
+check(ch.get("names") == "CH#10 2" and ch.get("load") == 35 and ch.get("load_range") == [30, 40]
+      and ch.get("score") == 1.35 and ch.get("score_range") == [1.2, 1.5]
       and ch.get("features") == 4 | 16, "machine merges its logical servers (P2P, IPv6)", ch)
 check(ids.get("IS-CH-1", {}).get("features", 0) & 1 and ids["IS-CH-1"].get("entry_country") == "IS",
       "Secure Core keeps its entry country (same key as CH-2, different endpoint)")
@@ -533,11 +534,19 @@ for i in range(18836):
     mach, cc = i % 1468, ["AU", "US", "DE", "BR", "GB", "JP"][i % 1468 % 6]
     logicals.append({"Name": f"{cc}-{['NSW', 'CA', 'FREE', 'TX'][i % 4]}#{1000 + i}", "EntryCountry": cc,
                      "ExitCountry": cc, "City": cities[mach % 6], "State": "New South Wales", "Tier": 2,
-                     "Features": 31, "Status": 1, "Load": 99, "Score": 1.23456789,
+                     "Features": 31, "Status": 1, "Load": 20 + i % 80, "Score": 1 + (i % 97) / 7,
                      "Servers": [{"EntryIP": f"10.{mach // 250}.{mach % 250}.1", "X25519PublicKey": f"k{mach}"}]})
 check(pv.pack_names(["AU#200", "AU#201", "AU#262", "IS-CH#1", "US-FREE#7", "US-FREE#8"])
       == "AU#200 201 262 IS-CH#1 US-FREE#7 8", "names packed")
 check(pv.pack_names(["X", "AU#1a", "AU#2"]) == "X AU#1a 2", "odd names kept whole")
+one = {"names": ["A#1", "A#2"], "features": 0, "online": True, "id": "A-1", "exit_country": "AU",
+       "entry_country": "AU", "city": "Sydney", "state": ""}
+r = pv.make_listing("p", 2, [dict(one, loads=[50, 50], scores=[2.991, 2.999])])["machines"][0]
+check(r["load"] == 50 and "load_range" not in r and r["score"] == 3.0 and "score_range" not in r,
+      "no range when names agree (score within 0.01)", r)
+r = pv.make_listing("p", 2, [dict(one, loads=[15, 82], scores=[1.0, 1.5])])["machines"][0]
+check(r["load"] == 48 and r["load_range"] == [15, 82] and r["score"] == 1.25 and r["score_range"] == [1.0, 1.5],
+      "average plus range when they differ", r)
 size = len(pv.listing_json(pv.make_listing("Proton VPN Plus", 2, pv.build_machines(logicals, 2))))
 check(size < 512 * 1024, f"list is {size // 1024} KiB (limit 1024)", size)
 if VERBOSE:

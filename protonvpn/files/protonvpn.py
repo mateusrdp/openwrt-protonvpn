@@ -511,12 +511,15 @@ def build_machines(logicals, max_tier):
             m = machines.setdefault((ph["EntryIP"], ph["X25519PublicKey"]), {
                 "names": [], "exit_country": srv.get("ExitCountry"), "entry_country": srv.get("EntryCountry"),
                 "city": srv.get("City") or "", "state": srv.get("State") or "", "features": 0,
-                "load": 0, "score": None, "online": False, "tier": srv.get("Tier", 0)})
+                "loads": [], "scores": [], "online": False, "tier": srv.get("Tier", 0)})
             m["names"].append(srv["Name"])
             m["features"] |= srv.get("Features", 0)
-            m["load"] = max(m["load"], srv.get("Load") or 0)
+            # Proton reports load and score per name, and the names on one
+            # machine differ (load: median 9 points, Secure Core up to 78;
+            # doc/PROTON_API.md 5): keep them all for the range.
+            m["loads"].append(srv.get("Load") or 0)
             if srv.get("Score") is not None:
-                m["score"] = srv["Score"] if m["score"] is None else min(m["score"], srv["Score"])
+                m["scores"].append(srv["Score"])
             m["online"] |= srv.get("Status", 1) == 1 and ph.get("Status", 1) == 1
     out = []
     for (entry_ip, pub), m in machines.items():
@@ -547,14 +550,34 @@ def pack_names(names):
     return " ".join(out)
 
 
+def spread(values, digits, min_gap):
+    """Average (what the list sorts by: the best single figure for one
+    machine) plus [lowest, highest] when the names differ by more than
+    min_gap; the range is left out otherwise."""
+    if not values:
+        return {"avg": None}
+    out = {"avg": round(sum(values) / len(values), digits)}
+    if max(values) - min(values) > min_gap:
+        out["range"] = [round(min(values), digits), round(max(values), digits)]
+    return out
+
+
 def make_listing(plan, max_tier, machines):
     """What LuCI shows. It travels in one ubus message (1 MiB at most), so
     no field is spent on what the page doesn't need."""
+    rows = []
+    for m in machines:
+        load, score = spread(m["loads"], 0, 0), spread(m["scores"], 2, 0.01)
+        row = {k: m[k] for k in ("id", "exit_country", "entry_country", "city", "state", "online")}
+        row.update(names=pack_names(m["names"]), features=m["features"] & FEATURE_MASK,
+                   load=int(load["avg"] or 0), score=score["avg"])
+        if "range" in load:
+            row["load_range"] = [int(v) for v in load["range"]]
+        if "range" in score:
+            row["score_range"] = score["range"]
+        rows.append(row)
     return {"updated": int(time.time()), "plan": plan, "max_tier": max_tier, "free": max_tier == 0,
-            "machines": [{k: m[k] for k in ("id", "exit_country", "entry_country", "city", "state", "load", "online")}
-                         | {"names": pack_names(m["names"]), "features": m["features"] & FEATURE_MASK,
-                            "score": None if m["score"] is None else round(m["score"], 2)}
-                         for m in machines]}
+            "machines": rows}
 
 
 def listing_json(listing):

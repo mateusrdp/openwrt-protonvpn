@@ -23,7 +23,8 @@ something").
   - grouped by country (collapsible) and sorted by city;
   - one row per physical Proton machine, listing the server names it
     carries;
-  - Proton's load and score, plus wgswitch's real handshake time;
+  - Proton's load and score (a range when the server names on one machine
+    differ; sorted by the average), plus wgswitch's real handshake time;
   - Secure Core (with its entry country) and IPv6 marked.
 - **The same options as Proton's WireGuard download page:**
   - NetShield: off, malware, or malware + ads + trackers;

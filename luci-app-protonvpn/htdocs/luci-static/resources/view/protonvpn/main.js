@@ -438,7 +438,8 @@ return view.extend({
 		});
 
 		/* City, then Proton's Score (lower is better, as its own app ranks
-		 * servers; none last), then lower load. */
+		 * servers; none last), then lower load. Both are averages over the
+		 * machine's names, which Proton reports separately. */
 		const score = function(m) { return m.score == null ? Infinity : m.score; };
 		const order = function(a, b) {
 			return natural(a.city, b.city) || (score(a) - score(b)) || (a.load - b.load) || natural(a.names[0], b.names[0]);
@@ -470,8 +471,11 @@ return view.extend({
 					m.features & IPV6 ? badge('IPv6') : '', m.features & P2P ? badge('P2P') : '', m.features & TOR ? badge('Tor') : '',
 					m.online ? '' : badge(_('offline')) ]),
 				E('td', { 'class': 'td' }, m.city + (m.state ? ', ' + m.state : '')),
-				E('td', { 'class': 'td' }, '%d%%'.format(m.load)),
-				E('td', { 'class': 'td' }, m.score != null ? m.score.toFixed(2) : '—'),
+				E('td', { 'class': 'td', 'title': m.load_range ? _('Average %d%%').format(m.load) : null },
+					m.load_range ? '%d–%d%%'.format(m.load_range[0], m.load_range[1]) : '%d%%'.format(m.load)),
+				E('td', { 'class': 'td', 'title': m.score_range ? _('Average %s').format(m.score.toFixed(2)) : null },
+					m.score_range ? '%s–%s'.format(m.score_range[0].toFixed(2), m.score_range[1].toFixed(2))
+						: (m.score != null ? m.score.toFixed(2) : '—')),
 				E('td', { 'class': 'td' }, handshake(m)),
 				E('td', { 'class': 'td cbi-section-actions' }, E('div', {}, btns))
 			]);
@@ -519,7 +523,7 @@ return view.extend({
 
 		return E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('Servers')),
-			E('p', {}, _('Servers that share one machine are listed together: they are the same WireGuard endpoint. Star servers to have wgswitch test them by default and fail over to them; starred servers are shown whichever countries are selected. Score: Proton\'s rating for your location, lower is better.')),
+			E('p', {}, _('Servers that share one machine are listed together: they are the same WireGuard endpoint. Star servers to have wgswitch test them by default and fail over to them; starred servers are shown whichever countries are selected. Score: Proton\'s rating for your location, lower is better. Proton reports load and score for each server name; a range means the names on that machine differ, and the list sorts by their average. Which of the machine\'s exits you get is decided by Proton.')),
 			ready ? '' : E('div', { 'class': 'alert-message notice' }, _('This router\'s WireGuard key is still being created.')),
 			field(_('Countries'), this.countryPicker()),
 			field(_('Cities'), this.cityPicker(cities, multi)),
