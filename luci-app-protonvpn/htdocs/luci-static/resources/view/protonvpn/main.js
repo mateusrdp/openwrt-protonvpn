@@ -50,10 +50,25 @@ function loadServers() {
 
 /* Save, and apply only if something changed: rpcd answers an empty apply
  * with an error (ubus code 5). */
-function commit() {
+function saveAndApply() {
 	return uci.save().then(function() { return uci.changes(); }).then(function(c) {
 		return (c && c.protonvpn && c.protonvpn.length) ? uci.apply() : null;
 	});
+}
+
+/* One apply at a time: rpcd refuses an apply while the previous one waits
+ * for its confirmation (ubus code 6), e.g. when stars are clicked quickly.
+ * Callers that arrive meanwhile share the next apply, which saves
+ * everything changed by then. */
+let running = Promise.resolve(), queued = null;
+function commit() {
+	if (!queued)
+		queued = running.catch(function() {}).then(function() {
+			queued = null;
+			running = saveAndApply();
+			return running;
+		});
+	return queued;
 }
 
 function exec(cmd, args) {
