@@ -1,18 +1,23 @@
 name: release
 
-# Runs on every push to main, i.e. when develop is merged into main.
-# Builds main with the ci workflow (checks + signed .apk build) and, if
-# PKG_VERSION hasn't been released yet, publishes it:
+# By hand: merge develop into main, then Actions > release > Run workflow
+# (on main), choosing the bump: major, minor or patch from the last vX.Y.Z
+# tag. It builds main with the ci workflow (checks + signed .apk build) at
+# that version and, if all of it passes, publishes:
 #   - a GitHub Release vX.Y.Z with the .apk files, tagged on that commit
 #   - the signed apk feed on GitHub Pages:
 #       https://<owner>.github.io/<repo>/packages.adb
-# A merge without a version bump builds and checks, but publishes nothing:
-# routers only upgrade to a higher version anyway.
+# Nothing is committed: main is protected, so the version lives in the tags
+# (scripts/version.sh). Merging alone builds and checks (ci), nothing more.
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump from the last release'
+        type: choice
+        options: [ patch, minor, major ]
+        default: patch
 
 permissions:
   contents: read
@@ -22,37 +27,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci:
-    uses: ./.github/workflows/ci.yml
-    secrets: inherit
-
   decide:
-    needs: ci
     runs-on: ubuntu-24.04
     outputs:
+      version: ${{ steps.v.outputs.version }}
       tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
-      - name: Version to publish
+        with:
+          fetch-depth: 0
+      - name: Version to release
         id: v
         env:
-          PACKAGES: ${{ needs.ci.outputs.packages }}
-          VERSION: ${{ needs.ci.outputs.version }}
+          BUMP: ${{ inputs.bump }}
         run: |
-          if [ -z "$PACKAGES" ]; then
-            echo "::notice::no packages yet: nothing to publish"; exit 0
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || fail "run the release workflow on main (got $GITHUB_REF)"
+          v=$(sh scripts/version.sh next "$BUMP") || fail "can't work out the next $BUMP version"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
+            fail "v$v is already released"
           fi
-          tag="v$VERSION"
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-            echo "::notice::$tag is already released: bump PKG_VERSION in both Makefiles (on develop) to publish"
-            exit 0
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "Publishing **$tag** from \`${GITHUB_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          echo "Releasing **v$v** ($BUMP) from \`${GITHUB_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  ci:
+    needs: decide
+    uses: ./.github/workflows/ci.yml
+    with:
+      release_version: ${{ needs.decide.outputs.version }}
+    secrets: inherit
+
+  check:
+    needs: [ decide, ci ]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Packages built at the release version
+        env:
+          PACKAGES: ${{ needs.ci.outputs.packages }}
+          BUILT: ${{ needs.ci.outputs.version }}
+          WANT: ${{ needs.decide.outputs.version }}
+        run: |
+          [ -n "$PACKAGES" ] || { echo "::error::no packages to release"; exit 1; }
+          [ "$BUILT" = "$WANT" ] || { echo "::error::built $BUILT, releasing $WANT"; exit 1; }
 
   github-release:
-    needs: decide
-    if: needs.decide.outputs.tag != ''
+    needs: [ decide, check ]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -69,8 +89,7 @@ jobs:
         run: gh release create "$TAG" dist/*.apk keys/protonvpn.pem --target "$GITHUB_SHA" --title "$TAG" --generate-notes
 
   pages:
-    needs: decide
-    if: needs.decide.outputs.tag != ''
+    needs: [ decide, check ]
     runs-on: ubuntu-24.04
     permissions:
       pages: write

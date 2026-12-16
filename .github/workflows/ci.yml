@@ -1,7 +1,9 @@
 name: ci
 
 # Checks and an .apk build for every push to develop and every pull request.
-# The release workflow runs this same file on main before publishing.
+# The release workflow runs this same file on main before publishing, with
+# the version it is releasing; any other build is a test build,
+# <last release>_git<commit time> (scripts/version.sh).
 
 on:
   push:
@@ -9,12 +11,17 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      release_version:
+        description: 'X.Y.Z being released (set by release.yml)'
+        type: string
+        default: ''
     outputs:
       packages:
         description: '1 when protonvpn/ and luci-app-protonvpn/ exist'
         value: ${{ jobs.build.outputs.packages }}
       version:
-        description: 'PKG_VERSION of both packages'
+        description: 'version the packages were built with'
         value: ${{ jobs.build.outputs.version }}
 
 permissions:
@@ -45,6 +52,9 @@ jobs:
 
       - name: shellcheck
         run: shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit protonvpn/files/provider.sh tools/protonvpn-trial.sh
+
+      - name: Version script tests
+        run: sh scripts/test-version.sh
 
       - name: JSON, Python and JavaScript syntax
         run: |
@@ -89,16 +99,19 @@ jobs:
 
       - name: Packages present?
         id: pkgs
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           # Until the packages exist this job only reports, so CI stays green
           # and the release workflow has nothing to publish.
           if [ -f protonvpn/Makefile ] && [ -f luci-app-protonvpn/Makefile ]; then
-            v=$(sed -n 's/^PKG_VERSION:=//p' protonvpn/Makefile)
-            l=$(sed -n 's/^PKG_VERSION:=//p' luci-app-protonvpn/Makefile)
-            [ "$v" = "$l" ] || { echo "::error::PKG_VERSION differs: protonvpn $v, luci-app-protonvpn $l"; exit 1; }
-            printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::PKG_VERSION '$v' is not X.Y.Z"; exit 1; }
+            # the Makefiles carry no version: main is protected, so a release
+            # can't commit a bump (scripts/version.sh)
+            v=${RELEASE_VERSION:-$(sh scripts/version.sh dev)}
+            sh scripts/version.sh stamp "$v" protonvpn/Makefile luci-app-protonvpn/Makefile
             echo "present=1" >> "$GITHUB_OUTPUT"
             echo "version=$v" >> "$GITHUB_OUTPUT"
+            echo "Version **$v**" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "::notice::no packages yet (protonvpn/, luci-app-protonvpn/): nothing to build"
           fi

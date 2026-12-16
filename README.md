@@ -168,10 +168,13 @@ credentials ever leave their machine.
 
 - See `CLAUDE.md` for the rules and checks.
 - Work happens on `develop`; CI (`ci.yml`) runs on every push.
-- **Releasing:** bump `PKG_VERSION` in both Makefiles on develop, then merge
-  develop into `main`. `release.yml` builds main, signs the packages with the
-  `APK_SIGN_KEY` repository secret, and publishes a GitHub Release and the apk
-  feed. Merging without a version bump publishes nothing.
+- **Releasing:** merge develop into `main`, then run **Actions > release >
+  Run workflow** on `main` and pick the bump (patch, minor or major from the
+  last `vX.Y.Z` tag). `release.yml` builds main at that version, signs the
+  packages with the `APK_SIGN_KEY` repository secret, and publishes a GitHub
+  Release and the apk feed. Merging alone only builds and checks. Versions
+  live in the tags (`main` is protected, so a release can't commit a bump);
+  other builds are test builds, `<last release>_git<commit time>`.
 - `setup-repo.sh` created this repository's settings; it is safe to re-run.
 
 ## License

@@ -98,7 +98,8 @@ Then update, in the same commit:
   with `<wg-key>`, or the secret guard refuses it;
 - the python-proton-core pin in `.github/workflows/build.yml`, if the
   baseline moved;
-- `PKG_VERSION` in both Makefiles, if router code changed.
+- nothing for the version: releases take it from the git tags (the owner
+  picks the bump when running the release workflow).
 
 Follow `CLAUDE.md` for the branch and checks (work goes to `develop`).
 

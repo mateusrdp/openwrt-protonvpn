@@ -34,7 +34,7 @@ work (connect, tests, health, kill switch, hook).
 - **All work is committed and pushed to `develop`** (owner's decision).
   Run the checks below first; CI (`ci.yml`) runs on every push to develop.
 - **`main` is the release branch.** The owner merges develop into main
-  (pull request; CI must pass). Every push to main runs `release.yml`.
+  (pull request; CI must pass), then runs `release.yml` by hand.
 - **Never push to `main`, merge, create tags or releases, or touch repo
   secrets.**
 
@@ -42,6 +42,7 @@ work (connect, tests, health, kill switch, hook).
 
 ```sh
 sh scripts/check-secrets.sh --all
+sh scripts/test-version.sh
 shellcheck -s sh scripts/*.sh setup-repo.sh .githooks/pre-commit protonvpn/files/provider.sh tools/protonvpn-trial.sh
 python3 -I -m py_compile probe/*.py protonvpn/files/protonvpn.py tests/run.py
 python3 -I probe/selftest.py <python-proton-core checkout>   # SRP + key derivation, both implementations
@@ -73,12 +74,17 @@ setup-repo.sh                creates/configures the GitHub repo (already run; re
 
 ## Release
 
-`release.yml` runs on every push to main. It builds main through `ci.yml`
-(checks, then the SDK build that signs the index with the `APK_SIGN_KEY`
-secret). If `PKG_VERSION` hasn't been released yet, it publishes:
+The owner runs **Actions > release > Run workflow** on main with a bump
+(patch, minor or major). `scripts/version.sh` works out the next `vX.Y.Z`
+from the last tag; `release.yml` builds main through `ci.yml` at that
+version (checks, then the SDK build that signs the index with the
+`APK_SIGN_KEY` secret) and, if it all passes, publishes:
 
 - a GitHub Release `vX.Y.Z` with the `.apk` files;
 - the signed apk feed on Pages.
 
-So bump `PKG_VERSION` in both Makefiles on develop whenever router code
-changes. A merge without a bump builds and checks, but publishes nothing.
+Versions live in the git tags, not the Makefiles: main is protected, so a
+release can't commit a bump. `PKG_VERSION` stays `0.0.0` and `PKG_RELEASE`
+`1`; don't bump them. Every other build is a test build,
+`<last release>_git<commit time>`, which apk sorts between that release and
+the next, so test builds install over each other in order.
