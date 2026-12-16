@@ -1,0 +1,14 @@
+{
+	"admin/network/protonvpn": {
+		"title": "Proton VPN",
+		"order": 66,
+		"action": {
+			"type": "view",
+			"path": "protonvpn/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-protonvpn" ],
+			"uci": { "protonvpn": true }
+		}
+	}
+}

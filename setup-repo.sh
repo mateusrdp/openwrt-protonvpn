@@ -14,7 +14,7 @@
 #      stored as the repo secret APK_SIGN_KEY; only its PUBLIC half is
 #      committed, as keys/protonvpn.pem
 #   3. GitHub Pages deployed by Actions (the apk feed), from main and v* tags
-#   4. squash merges only, branches deleted after merge
+#   4. merge commits only, branches kept after merge (develop is long-lived)
 #   5. main protected: pull requests only, CI jobs "checks" and "build" must
 #      pass, no force-push or deletion (you can still merge)
 #   6. secret scanning + push protection; Actions token read-only by default
@@ -79,11 +79,14 @@ api -X POST "repos/$REPO/environments/github-pages/deployment-branch-policies" -
 echo "Pages source: GitHub Actions, deployable from main and v* tags"
 
 say "4/7 merge settings"
+# develop is long-lived and merged into main to release: keep it after the
+# merge, and merge with a merge commit so develop and main share history
+# (a squash merge leaves develop's commits "unmerged" forever).
 api -X PATCH "repos/$REPO" \
-    -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false \
-    -F delete_branch_on_merge=true -F allow_auto_merge=true -F allow_update_branch=true \
+    -F allow_merge_commit=true -F allow_squash_merge=false -F allow_rebase_merge=false \
+    -F delete_branch_on_merge=false -F allow_auto_merge=true -F allow_update_branch=true \
     -F has_wiki=false -F has_projects=false >/dev/null
-echo "squash merges only, branches deleted after merge"
+echo "merge commits only, branches kept after merge"
 
 say "5/7 protect main"
 api -X PUT "repos/$REPO/branches/main/protection" --input - >/dev/null <<EOF
@@ -92,7 +95,7 @@ api -X PUT "repos/$REPO/branches/main/protection" --input - >/dev/null <<EOF
   "enforce_admins": false,
   "required_pull_request_reviews": { "required_approving_review_count": 0, "dismiss_stale_reviews": true },
   "restrictions": null,
-  "required_linear_history": true,
+  "required_linear_history": false,
   "required_conversation_resolution": true,
   "allow_force_pushes": false,
   "allow_deletions": false

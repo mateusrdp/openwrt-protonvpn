@@ -74,6 +74,10 @@ the last full run, for comparison with a new `probe/run-all.py` report.
    This guards against a substituted weak modulus.
    - `gpgv` with a de-armored keyring works.
    - On OpenWrt this needs the `gpgv2` package.
+   - Take the signed text (one base64 line, 256 bytes little-endian) from
+     the cleartext message itself. OpenWrt 25.12's `gpgv` verifies but
+     writes nothing for `--output -` (router, 2026-12-15); Debian's 2.4.4
+     does print it.
 3. **SRP-6a with Proton's variant.** Everything is 2048-bit and
    little-endian, and all hashes are `PMHash`: four SHA-512s of
    `data‖0..3`, concatenated (256 bytes).
@@ -196,6 +200,23 @@ the last full run, for comparison with a new `probe/run-all.py` report.
   peer**: same endpoint, same key.
 - Measured: different servers on one machine gave the same exit IP. See
   section 8.
+- **`Load` and `Score` are per logical server, and differ within a
+  machine** (owner's router, 2026-12-16, 1,453 machines with several
+  names):
+  - Load spread (highest minus lowest name): 0 points on 144 machines,
+    1-2 on 66, 3-5 on 124, 6-10 on 958, 11-20 on 105, over 20 on 56.
+    Median 9, 90th percentile 12, largest 78.
+  - The widest are Secure Core pairs (`IS-AU#1`, `CH-LT#1`, `SE-FI#1`),
+    e.g. 15% and 82% on one machine.
+  - Score differs on 1,313 machines, typically in the third decimal
+    (2.9905 to 2.9916 across `US-DC#100`'s 100 names).
+  - `Status` differs on 4 machines.
+  - Likely, but not verified: each name's figures belong to its own exit
+    IP (`Label`), and the machine picks the exit per key (section 8), so
+    the router can't tell which name's figures apply to its tunnel.
+  - So the list shows the **average** (and sorts by it), with the
+    **range** when names differ: load by any amount, score by more than
+    0.01. A machine is online if any of its names is.
 
 ### Free vs paid [source + verified]
 
@@ -454,7 +475,7 @@ out to matter, or if per-change keys stop working.
 | Python helper on the router: `python3-light`, `python3-bcrypt`, `python3-cryptography`, `gpgv2` | bcrypt, 2048-bit SRP, Ed25519 and PGP verification don't fit in shell |
 | One key and one persistent certificate for all servers. A **new key** on every settings change (create, settle 30 s, reconnect, revoke the old one); `Renew` only to extend the lifetime | one key works everywhere; servers only honour a key's original features; rate limit |
 | Configs generated from the server list and never downloaded | exports are a fixed template |
-| The LuCI list is **physical machines**, grouped by exit country and sorted by city. Each row shows its logical names, Proton's load and score, wgswitch's handshake time, Secure Core with its entry country, and IPv6 | logical servers on one machine are the same peer; 18,836 rows become about 1,468, so handshake tests are feasible |
+| The LuCI list is **physical machines**, grouped by exit country and sorted by city. Each row shows its logical names, Proton's load and score (average, plus the range when its names differ), wgswitch's handshake time, Secure Core with its entry country, and IPv6 | logical servers on one machine are the same peer; 18,836 rows become about 1,468, so handshake tests are feasible |
 | No Bouncing | no observable effect |
 | At least 30 s settle time after creating a key, before a connect check | traffic after up to 10 s, NetShield DNS after up to 30 s |
 | Password write-only, used to log in and then discarded; only the refresh token (renewed on use) is kept, root-only | 30-day refreshable sessions |
