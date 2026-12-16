@@ -446,7 +446,11 @@ return view.extend({
 		};
 
 		const handshake = function(m) {
-			if (m.id === current) return E('strong', {}, _('connected'));
+			/* the live server can't be handshake-tested (Proton refuses a second
+			 * session through the exit in use): show the tunnel's health instead */
+			if (m.id === current)
+				return E('strong', { 'title': _('Round trip through the tunnel, from wgswitch\'s health check; not a handshake test') },
+					wgs.rtt_ms != null ? _('connected, %d ms').format(wgs.rtt_ms) : _('connected'));
 			const r = self.results[PREFIX + m.id];
 			if (!r) return E('em', {}, '—');
 			return r.status === 'ok' ? '%d ms'.format(r.ms)
@@ -461,8 +465,12 @@ return view.extend({
 			if (m.id !== current)
 				btns.push(E('button', { 'class': 'btn cbi-button cbi-button-apply', 'disabled': (busy || !ready || !m.online) ? true : null,
 					'click': ui.createHandlerFn(self, 'wgsQueue', [ 'connect', '--bg', name ], _('Connecting to %s…').format(m.names[0])) }, _('Connect')));
-			btns.push(E('button', { 'class': 'btn cbi-button', 'disabled': (busy || !ready || m.id === current) ? true : null,
-				'click': ui.createHandlerFn(self, 'wgsQueue', [ 'test', '--bg', name ], _('Testing %s…').format(m.names[0])) }, _('Test')));
+			if (m.id === current)
+				btns.push(E('button', { 'class': 'btn cbi-button cbi-button-reset', 'disabled': busy ? true : null,
+					'click': ui.createHandlerFn(self, 'wgsQueue', [ 'disconnect', '--bg' ], _('Disconnecting…')) }, _('Disconnect')));
+			else
+				btns.push(E('button', { 'class': 'btn cbi-button', 'disabled': (busy || !ready) ? true : null,
+					'click': ui.createHandlerFn(self, 'wgsQueue', [ 'test', '--bg', name ], _('Testing %s…').format(m.names[0])) }, _('Test')));
 			return E('tr', { 'class': 'tr' + (m.id === current ? ' cbi-rowstyle-2' : '') }, [
 				E('td', { 'class': 'td' }, E('button', { 'class': 'btn', 'title': star ? _('Unstar') : _('Star: tested by default and used for failover'),
 					'click': ui.createHandlerFn(self, 'toggleFavourite', m.id) }, star ? '★' : '☆')),
